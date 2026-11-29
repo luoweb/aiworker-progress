@@ -1,5 +1,5 @@
 // One invocation per hidden host frame. No timers, subscriptions to workspaces or writes.
-import type { HostClient, HostReadyContext } from '@openchamber/sdk';
+import type { HostClient, HostReadyContext } from '@aiworker/sdk';
 import { formatComposerSummary } from '../shared/summary.ts';
 import { parseHealth } from '../ui/shared/adapter.ts';
 import { resolveLanguage, type InterfaceLanguage } from '../ui/shared/i18n.ts';

@@ -7,7 +7,7 @@ import { parsePlansPage } from '../../ui/shared/adapter.ts';
 import { partitionBoardPlans, placeOf } from '../../ui/shared/scope.ts';
 import { EMPTY_LIVE } from '../../ui/shared/live.ts';
 import { DefaultViewChoice, viewReadingKey } from '../../ui/shared/default-view.ts';
-import type { HostReadyContext } from '@openchamber/sdk';
+import type { HostReadyContext } from '@aiworker/sdk';
 
 test('F8 uses recorded blockers and bounded-history exact/lower-bound timing; F8-N removes only edges', () => {
   const f = searchFixture(false);

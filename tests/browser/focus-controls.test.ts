@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { appCountsModules } from './app-counts-stub.ts';
-import type { GuestRequest, GuestRequestResult, HostReadyContext } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult, HostReadyContext } from '@aiworker/sdk';
 import { countItems, type Item, type PlanSummary } from '../../shared/progress.ts';
 import { parsePlanPage } from '../../ui/shared/adapter.ts';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
@@ -350,8 +350,8 @@ function controller(options: { surface?: 'panel' | 'status'; heads?: boolean } =
     exports, document, window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } }, queueMicrotask, performance, console, setTimeout: (fn: () => void, ms: number) => { timers.push(ms); planned.push({ fn, ms }); return timers.length; }, clearTimeout() {},
     require: (name: string) => {
       if (name in appCountsModules) return appCountsModules[name];
-      if (name === '@openchamber/sdk') return { connectHost: () => h };
-      if (name === '@openchamber/sdk/ui') return { applyHostReady() {} };
+      if (name === '@aiworker/sdk') return { connectHost: () => h };
+      if (name === '@aiworker/sdk/ui') return { applyHostReady() {} };
       // Controller detail-read starts are counted apart from the pages (and internal restarts) they request.
       if (name === './phone-layout.ts') return { applyDeviceHooks() {} }; // presentation-only hook; phone-layout.test.ts covers the real module
       if (name === './source.ts') return { ...source, readPlanHead: async (...args: Parameters<typeof source.readPlanHead>) => headRead(await source.readPlanHead(...args)), readDetail: (...args: Parameters<typeof source.readDetail>) => { readStarts++; return source.readDetail(...args); } };

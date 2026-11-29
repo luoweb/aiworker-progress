@@ -26,7 +26,7 @@ test('subagent activity isolated native feasibility', { timeout: 660000 }, async
   const hash = (file: string) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
   const slim = path.join(process.env.HOME!, '.bun/install/cache/oh-my-opencode-slim@2.2.25@@@1');
   const result: any = { phase, node: process.version, runtime: null, plugin: JSON.parse(fs.readFileSync('node_modules/@opencode/plugin/package.json', 'utf8')).version,
-    sdk: JSON.parse(fs.readFileSync('node_modules/@openchamber/sdk/package.json', 'utf8')).version,
+    sdk: JSON.parse(fs.readFileSync('node_modules/@aiworker/sdk/package.json', 'utf8')).version,
     hashes: { runtime: hash(binary), observerSource: hash('tests/fixtures/subagent-activity-observer.ts'), workspaceDriver: hash('tests/fixtures/subagent-activity-workspace-driver.ts'), slimDriver: hash('tests/fixtures/subagent-activity-slim-driver.ts'), slimWrapper: hash('tests/fixtures/subagent-activity-slim.ts'), hostObserver: hash('tests/browser/subagent-activity-host.ts'), guest: hash('tests/browser/subagent-activity-guest.ts'), lockfile: hash('bun.lock') }, modes: [] };
   assert.equal(result.plugin, '2.1.4'); assert.equal(result.sdk, '2.7.1');
   let failures = 0;
@@ -68,7 +68,7 @@ test('subagent activity isolated native feasibility', { timeout: 660000 }, async
         report.observerSha256 = hash(`${root}/config/opencode/plugins/observer/index.js`);
         fs.writeFileSync(`${root}/config/opencode/plugins/observer/package.json`, JSON.stringify({ name: 'synthetic-observer', type: 'module', exports: { '.': './index.js' } }));
         // Direct disposable fixture loading, not an installer/API/UI installation.
-        fs.writeFileSync(`${root}/guest/package.json`, JSON.stringify({ name: 'synthetic-activity-probe', version: '1.0.0', type: 'module', openchamber: { apiVersion: 1, engines: { openchamber: '>=2.5.1' }, contributes: { panel: { id: 'activity-probe', name: 'Activity probe', icon: 'checkbox-circle', entry: 'index.html' }, attach: false, capabilities: ['sessions'] } } }));
+        fs.writeFileSync(`${root}/guest/package.json`, JSON.stringify({ name: 'synthetic-activity-probe', version: '1.0.0', type: 'module', aiworker: { apiVersion: 1, engines: { aiworker: '>=2.5.1' }, contributes: { panel: { id: 'activity-probe', name: 'Activity probe', icon: 'checkbox-circle', entry: 'index.html' }, attach: false, capabilities: ['sessions'] } } }));
         fs.writeFileSync(`${root}/guest/index.html`, '<!doctype html><html><body><script type="module" src="./main.js"></script></body></html>');
         const guestBuild = spawnSync('bun', ['build', 'tests/browser/subagent-activity-guest.ts', '--target=browser', '--format=esm', `--outfile=${root}/guest/main.js`], { encoding: 'utf8' });
         assert.equal(guestBuild.status, 0, 'metadata-only guest compilation');

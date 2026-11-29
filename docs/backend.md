@@ -292,7 +292,8 @@ Both that commit and the last report must precede the timestamp provided by
 the host; the service does not infer an earlier native occurrence time.
 
 The service atomically replaces one cache file in its private
-`OPENCHAMBER_SERVICE_DATA_DIR`; this survives an ordinary host idle-stop
+`AIWORKER_SERVICE_DATA_DIR` (legacy `OPENCHAMBER_SERVICE_DATA_DIR` remains a
+fallback); this survives an ordinary host idle-stop
 and restart. The cache is scoped to the installed service and current Store,
 verified binding and recording generation. It retains at most 256 plan
 records, 256 session order records and 256 recent event IDs, all within

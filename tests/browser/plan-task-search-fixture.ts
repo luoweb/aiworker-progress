@@ -2,7 +2,7 @@
 // service (createProgressServer + disposable SQLite), a guest-shaped relay with a request log, and
 // labelled seams: held replies and a frozen synthetic SDK workspace snapshot. Synthetic data only.
 import { once } from 'node:events';
-import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@aiworker/sdk';
 import { createProgressServer } from '../../service/server.ts';
 import type { LiveSnapshot } from '../../ui/shared/live.ts';
 import { searchFixture } from '../fixtures/plan-task-search.ts';

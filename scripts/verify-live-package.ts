@@ -35,7 +35,10 @@ try{
   const env=isolatedEnvironment(root),selector=managedBindingFile(env);
   child=spawn(process.execPath,['--import',preload,entry],{cwd:root,env:{...env,OPENCHAMBER_SERVICE_PORT:String(port),OPENCHAMBER_SERVICE_TOKEN:'native-package-fixture-only'},stdio:['ignore','pipe','pipe']});
   let stderr='';child.stderr!.on('data',b=>stderr+=b);
-  const base=`http://127.0.0.1:${port}`,headers={authorization:'Bearer native-package-fixture-only','content-type':'application/json'};
+  // No keep-alive: mock.timers.reset() can close an idle undici socket on
+  // Node 22, which otherwise surfaces as a spurious fetch failure after the
+  // clock is restored. Each bounded fixture request owns its own connection.
+  const base=`http://127.0.0.1:${port}`,headers={connection:'close',authorization:'Bearer native-package-fixture-only','content-type':'application/json'};
   const request=async(route:string,body?:unknown)=>{
     const r=await fetch(base+route,{method:body===undefined?'GET':'POST',headers,...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(5000)});
     lastHttpStatus=r.status;const value=await r.clone().json(),code=typeof value.error==='string'?value.error:value.error?.code;

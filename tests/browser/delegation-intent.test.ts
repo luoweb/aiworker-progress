@@ -10,7 +10,7 @@ import { parseHealth, parseIntent, parsePlanPage, parsePlansPage, type EnvelopeV
 import { readDetail, readList } from '../../ui/shared/source.ts';
 import { currentIntent } from '../../ui/shared/intent.ts';
 import { summarize, type PlanDetail, type PlanView } from '../../ui/shared/model.ts';
-import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@aiworker/sdk';
 import { HEALTH, SRC, envelope, planPage, plansPage, summary } from './fixtures.ts';
 import { fixture } from '../backend/subagent-test-support.ts';
 import { delegationView } from '../../service/delegation-view.ts';

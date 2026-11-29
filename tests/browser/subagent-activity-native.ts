@@ -149,7 +149,7 @@ export async function nativeProductionViews(root: string, env: Record<string, st
     panel = await guestFrame('panel');
     assertRoster(await readyRosterSnapshot(host.controls, panel, ids), 'rail after A→B→draft→A', 6);
     evidence.stage = 'page-screenshot';
-    // OpenChamber 2.7 places extension pages in the sidebar's More menu.
+    // AiWorker 2.7 places extension pages in the sidebar's More menu.
     await actions.click(`[...document.querySelectorAll('button[aria-label="More"]')]`, 'native page open');
     await actions.click(`[...document.querySelectorAll('[role="menuitem"]')].filter(n=>n.textContent.trim()==='Activity probe')`, 'native page open');
     const page = await guestFrame('page');

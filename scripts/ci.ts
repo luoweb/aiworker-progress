@@ -43,7 +43,7 @@ catch (error) { console.error(error instanceof Error ? error.message : error); p
 buildAll();
 compareOutputs(before);
 // The SDK's own readiness check: manifest schema, page scripts and service entry.
-run('bun',['node_modules/@openchamber/sdk/scripts/check-guest.ts','.']);
+run('bun',['node_modules/@aiworker/sdk/scripts/check-guest.ts','.']);
 run('node',['--experimental-strip-types','scripts/package.ts']);
 run('node',['--experimental-strip-types','scripts/verify-package.ts']);
 console.log('Native GUI/runtime certification NOT RUN; actualHostInstaller: not-run (no external host module supplied).');

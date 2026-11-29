@@ -1,5 +1,5 @@
 /** Metadata-only guest loaded directly in a disposable native host fixture. */
-import { connectHost, type GuestSessionsSnapshot } from '@openchamber/sdk';
+import { connectHost, type GuestSessionsSnapshot } from '@aiworker/sdk';
 
 const host = connectHost();
 const observations: any[] = [];

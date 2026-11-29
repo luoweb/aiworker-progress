@@ -1,4 +1,4 @@
-// Minimal CDP driver for the isolated OpenChamber desktop window (T2 probe only).
+// Minimal CDP driver for the isolated AiWorker desktop window (T2 probe only).
 // Route per the desktop-shell skill: the page's own webSocketDebuggerUrl, real Input.* events.
 // Usage: node --experimental-strip-types tests/browser/cdp.ts <port> <command> [...args]
 //   targets | eval <expr> | frames | feval <urlPart> <expr> | shot <out.png> [x y w h] [--size WxH]

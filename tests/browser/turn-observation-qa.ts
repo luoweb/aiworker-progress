@@ -14,7 +14,7 @@ import { createServer } from 'node:http';
 import { createServer as netServer } from 'node:net';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path, { join } from 'node:path';
-import { SESSION_EVENTS_PATH, SESSION_EVENTS_WIRE_VERSION } from '@openchamber/sdk';
+import { SESSION_EVENTS_PATH, SESSION_EVENTS_WIRE_VERSION } from '@aiworker/sdk';
 import { javascriptLiteral as js } from '../../shared/javascript-literal.ts';
 import { RELEASE } from '../../shared/release.ts';
 import { createManagedBindingDirectory, publishPrivateJson } from '../../shared/managed-binding.ts';

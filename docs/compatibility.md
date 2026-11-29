@@ -739,7 +739,7 @@ wrong-version binary fails closed; do not substitute the managed PATH launcher,
 download a runtime, or select the older installer-based native case for this check.
 
 The host range is distinct from `@opencode/plugin`/client **2.1.4** and the current
-build dependency `@openchamber/sdk` **2.7.0** (current candidate minimum OpenChamber host **2.7.1**).
+build dependency `@aiworker/sdk` **2.8.1** (current candidate minimum AiWorker host **2.8.0**).
 Verified independent2.2.2 archive SHA-256:
 `3a38b8c284450a5ca81a2c1ebbf29ebe05e618518f095da0066652167eb0eb33`;
 executable SHA-256:

@@ -4,7 +4,7 @@
 // shell page, never shipped in a guest or service bundle. NOT native-host or relay proof.
 import { createServer, type Server } from 'node:http';
 import { readFileSync } from 'node:fs';
-import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@aiworker/sdk';
 import { launchCleanupService } from '../fixtures/cleanup-service.ts';
 import { pagedSummaryItems, SUMMARY_ITEMS } from '../fixtures/preview-summaries.ts';
 import { readDetail, type DetailResult } from '../../ui/shared/source.ts';

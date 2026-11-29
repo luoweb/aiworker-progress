@@ -12,10 +12,11 @@ if(isSetupRequestWorker()) {
 } else {
 let setup: SetupController | undefined;
 try {
-  const port=Number(process.env.OPENCHAMBER_SERVICE_PORT);const token=process.env.OPENCHAMBER_SERVICE_TOKEN;
+  const port=Number(process.env.AIWORKER_SERVICE_PORT ?? process.env.OPENCHAMBER_SERVICE_PORT);
+  const token=process.env.AIWORKER_SERVICE_TOKEN ?? process.env.OPENCHAMBER_SERVICE_TOKEN;
   if(!Number.isInteger(port)||port<1||port>65535||!token)throw new Error();
   setup=new SetupController({env:process.env},()=>({plugin:readFileSync(new URL('../companion/index.js',import.meta.url),'utf8'),guidance:readFileSync(new URL('../companion/SKILL.md',import.meta.url),'utf8'),removal:readFileSync(new URL('../setup/main.js',import.meta.url),'utf8'),version:RELEASE}),undefined,undefined,new URL(import.meta.url));
-  const observations=new TurnObservations(process.env.OPENCHAMBER_SERVICE_DATA_DIR);
+  const observations=new TurnObservations(process.env.AIWORKER_SERVICE_DATA_DIR ?? process.env.OPENCHAMBER_SERVICE_DATA_DIR);
   const admittedSetup=setup;
   const server=createProgressServer(undefined,token,undefined,setup,async event=>{
     const active=await admittedSetup.currentForRequest();

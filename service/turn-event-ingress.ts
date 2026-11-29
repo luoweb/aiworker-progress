@@ -1,4 +1,4 @@
-import { readSessionEventRequest } from '@openchamber/sdk';
+import { readSessionEventRequest } from '@aiworker/sdk';
 import { identifier, ProgressError } from '../shared/progress.ts';
 
 /** Host metadata only. These fields are matching evidence, not verified identity. */

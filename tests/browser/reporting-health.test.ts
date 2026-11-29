@@ -53,7 +53,7 @@ test('managed update/load explanations retain bilingual observation and conditio
   for (const locale of ['en', 'ru']) {
     const text = managedCopy(locale);
     assert.ok(text.unknown && text.missing && text.matching && text.different);
-    assert.match(text.observation, /OpenChamber/); assert.match(text.observation, /OPENCODE_CONFIG/);
+    assert.match(text.observation, /AiWorker/); assert.match(text.observation, /OPENCODE_CONFIG/);
     assert.match(text.observation, /OpenCode/);
     assert.match(text.observation, locale === 'en' ? /watched managed file can reload/ : /отслеживаемый управляемый файл может перезагрузиться/);
     assert.match(text.observation, locale === 'en'

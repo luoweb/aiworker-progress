@@ -110,6 +110,31 @@ test('bad explicit XDG and unsupported effective scopes never use a fallback or 
   }
 });
 
+test('AiWorker host marker shares one private data root between service and companion without accepting other overrides',()=>{
+  const root=mkdtempSync('/tmp/opencode/aiworker-managed-binding-');
+  try {
+    const home=path.join(root,'home'),configRoot=path.join(home,'.config','opencode'),dataDir=path.join(root,'aiworker');
+    const dataRoot=path.join(dataDir,'guest-data','agent-progress-probe');
+    for(const dir of [configRoot,dataRoot])mkdirSync(dir,{recursive:true,mode:0o700});
+    const companionEnv={HOME:home,AIWORKER_DATA_DIR:dataDir,OPENCODE_CONFIG_DIR:path.join(root,'injected-config')};
+    const serviceEnv={...companionEnv,AIWORKER_SERVICE_DATA_DIR:dataRoot,AIWORKER_SERVICE_PORT:'1',AIWORKER_SERVICE_TOKEN:'fixture'};
+    assert.deepEqual(managedSourceRoots(serviceEnv),{configRoot,dataRoot});
+    assert.deepEqual(managedSourceRoots(companionEnv),{configRoot,dataRoot});
+    const setup=new SetupController({env:serviceEnv},()=>payload);
+    try {
+      const review=setup.run('managed-inspect',{}).delivery!.review!;
+      setup.run('managed-configure',{storeRoot:review.targets.storeRoot,confirmed:true,expected:review.expected});
+      assert.equal(readManagedBinding(companionEnv)!.source.dataRoot,dataRoot,'companion resolves the service selection');
+    }finally{setup.close();}
+    const xdgData=path.join(root,'xdg-data'),xdgConfig=path.join(root,'xdg-config');
+    mkdirSync(path.join(xdgConfig,'opencode'),{recursive:true,mode:0o700});mkdirSync(path.join(xdgData,'opencode'),{recursive:true,mode:0o700});
+    assert.deepEqual(managedSourceRoots({...serviceEnv,XDG_DATA_HOME:xdgData,XDG_CONFIG_HOME:xdgConfig}),
+      {configRoot:path.join(xdgConfig,'opencode'),dataRoot:path.join(xdgData,'opencode')});
+    assert.throws(()=>managedSourceRoots({HOME:home,OPENCODE_CONFIG_DIR:companionEnv.OPENCODE_CONFIG_DIR}),/managed-scope-unsupported/);
+    assert.throws(()=>managedSourceRoots({...serviceEnv,OPENCODE_DB:path.join(root,'override.sqlite')}),/managed-scope-unsupported/);
+  } finally {rmSync(root,{recursive:true,force:true});}
+});
+
 test('authenticated reviewed configuration creates only private managed state and preserves report protocol',async()=>{
   const f=fixture();try {await http(f,async request=>{
     const before=tree(f.root);

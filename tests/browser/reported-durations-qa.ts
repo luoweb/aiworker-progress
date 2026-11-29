@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mock } from 'node:test';
-import type { GuestRequest } from '@openchamber/sdk';
+import type { GuestRequest } from '@aiworker/sdk';
 import type { ItemInput, Request, Status } from '../../shared/progress.ts';
 import { createGuestAssets } from './source-guests.ts';
 import { productionFixture } from '../fixtures/production.ts';

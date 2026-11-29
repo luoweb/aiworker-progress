@@ -1,6 +1,6 @@
 // Native continuity for the board's reading-owned dropdowns. Only the open select
 // moves; the surrounding panel/warnings/results are always the fresh paint.
-import { mountSelect } from '@openchamber/sdk/ui';
+import { mountSelect } from '@aiworker/sdk/ui';
 
 type Props = Parameters<typeof mountSelect>[1];
 type MoveParent = HTMLElement & { moveBefore?: (node: Node, before: Node | null) => void };

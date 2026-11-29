@@ -1,7 +1,7 @@
 // Managed Setup requires a supported delivery revision, inspected source/store and explicit consent.
 // Legacy projection helpers below remain compatibility-only; the normal surface never installs,
 // updates or removes a permanent global plugin.
-import { mountBanner, mountCheckbox, mountTextField } from '@openchamber/sdk/ui';
+import { mountBanner, mountCheckbox, mountTextField } from '@aiworker/sdk/ui';
 import type { SetupAction } from './adapter.ts';
 import type { ViewContext } from './app.ts';
 import { button, el, partState, testid } from './components.ts';

@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { appCountsModules } from './app-counts-stub.ts';
-import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@aiworker/sdk';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
 import * as source from '../../ui/shared/source.ts';
 import * as cleanup from '../../ui/shared/cleanup.ts';
@@ -60,8 +60,8 @@ function controller(surface: 'panel' | 'status' = 'panel', capable = true, searc
     AbortController, exports, document, navigator: {}, window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } }, queueMicrotask, performance, console, setTimeout: () => 1, clearTimeout() {},
     require: (name: string) => {
       if (name in appCountsModules) return appCountsModules[name];
-      if (name === '@openchamber/sdk') return { connectHost: () => host };
-      if (name === '@openchamber/sdk/ui') return { applyHostReady() {} };
+      if (name === '@aiworker/sdk') return { connectHost: () => host };
+      if (name === '@aiworker/sdk/ui') return { applyHostReady() {} };
       if (name === './phone-layout.ts') return { applyDeviceHooks() {} };
       if (name === './source.ts') return source;
       if (name === './setup.ts') return { retireSetupSteps() {} };

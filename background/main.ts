@@ -1,4 +1,4 @@
-import { connectHost } from '@openchamber/sdk';
+import { connectHost } from '@aiworker/sdk';
 import { registerSessionActions } from './session-actions.ts';
 
 const host = connectHost();

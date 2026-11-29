@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { GuestActionItem, GuestRequest, GuestRequestResult, HostReadyContext, HostClient } from '@openchamber/sdk';
+import type { GuestActionItem, GuestRequest, GuestRequestResult, HostReadyContext, HostClient } from '@aiworker/sdk';
 import { registerSessionActions, SESSION_ACTIONS } from '../../background/session-actions.ts';
 import { HEALTH, SRC, OTHER_SRC, summary, planPage, plansPage, at } from './fixtures.ts';
 import type { Item, PlanSummary } from '../../shared/progress.ts';

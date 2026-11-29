@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, mkdirSync, copyFileSync, rmSync, readdirSy
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
-import { parseManifestJson } from '@openchamber/sdk/schemas';
+import { parseManifestJson } from '@aiworker/sdk/schemas';
 import { digest } from '../shared/store.ts';
 import { VERSION } from '../shared/progress.ts';
 import { RELEASE } from '../shared/release.ts';
@@ -22,9 +22,9 @@ const extension=`agent-progress-extension-${version}`;
 const companion=`agent-progress-companion-${version}`;
 const builds=['build/companion/index.js','build/companion/SKILL.md','build/companion/package.json','build/setup/main.js'];
 const guests=['background/index.html','background/main.js',...['panel','status','page'].flatMap(surface=>[`ui/${surface}/index.html`,`ui/${surface}/main.js`])];
-const manifest={name:source.name,version,license:source.license,type:'module',openchamber:source.openchamber};
+const manifest={name:source.name,version,license:source.license,type:'module',aiworker:source.aiworker};
 assert.equal(parseManifestJson(JSON.stringify(manifest)).ok,true);
-assert.equal(source.openchamber.contributes.panel.id,'agent-progress-probe');
+assert.equal(source.aiworker.contributes.panel.id,'agent-progress-probe');
 for(const [name,files,metadata] of [
   [extension,[...builds,'build/service/main.js',...guests],manifest],
   [companion,builds,{name:'openchamber-agent-progress-companion-installer',version,license:source.license,private:true,type:'module',scripts:{setup:'node build/setup/main.js'}}],

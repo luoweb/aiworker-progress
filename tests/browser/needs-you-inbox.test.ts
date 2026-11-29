@@ -9,7 +9,7 @@ import { readList, readNeedsYou, readSearchState, type ServiceHost } from '../..
 import { InboxController, inboxRequest } from '../../ui/shared/inbox.ts';
 import { checkReading, CompactInbox, inboxSummary, openReading, readingRequest, ReadingFocus, revealInboxTask, type InboxReading } from '../../ui/shared/inbox-view.ts';
 import { itemNeedsYou, type InboxWindowView, type PlanDetail, type ItemView } from '../../ui/shared/model.ts';
-import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@aiworker/sdk';
 import { HEALTH, SRC, OTHER_SRC, envelope, plansPage, summary } from './fixtures.ts';
 
 test('inbox revision negotiation fails closed on absent, malformed and unknown capabilities', () => {

@@ -28,7 +28,7 @@ function renderer() {
   const code = ts.transpileModule(readFileSync(new URL('../../ui/shared/capture-comparison-view.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   runInNewContext(code, { exports, require: (name: string) => {
     if (name === './i18n.ts') return i18n;
-    if (name === '@openchamber/sdk/ui') return { mountSelect: (holder: Node, props: { label: string; options: { label: string }[] }) => holder.append(el('label', '', props.label), ...props.options.map(o => el('option', '', o.label))) };
+    if (name === '@aiworker/sdk/ui') return { mountSelect: (holder: Node, props: { label: string; options: { label: string }[] }) => holder.append(el('label', '', props.label), ...props.options.map(o => el('option', '', o.label))) };
     if (name === './components.ts') return { el, testid: (node: Node, id: string) => { node.dataset.testid = id; return node; }, button: (holder: Node, _id: string, label: string) => { const node = el('span'); node.append(el('button', '', label)); holder.append(node); return node; } };
     throw Error(`Unexpected renderer dependency: ${name}`);
   } });

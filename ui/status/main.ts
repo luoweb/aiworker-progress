@@ -1,4 +1,4 @@
-import { mountSelect } from '@openchamber/sdk/ui';
+import { mountSelect } from '@aiworker/sdk/ui';
 import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
 import { age, allDone, button, el, emptyBlock, failureBlock, loadingBlock, planStatusWord, retryRead, statusSeparator, testid } from '../shared/components.ts';
 import { PANEL_SURFACE_ID } from '../shared/config.ts';

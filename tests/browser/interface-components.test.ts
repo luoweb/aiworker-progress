@@ -58,7 +58,7 @@ function fixture() {
   const primitives = load('primitives', { './i18n.ts': i18n });
   const components = load('components', { './i18n.ts': i18n, './format.ts': format, './model.ts': model, './primitives.ts': primitives,
     './readiness.ts': readiness, './live.ts': live, './scope.ts': scope,
-    '@openchamber/sdk/ui': { mountButton: (root: Element, o: any) => { const b = new Element('button'); b.textContent = o.label; b.addEventListener('click', o.onClick); root.append(b); },
+    '@aiworker/sdk/ui': { mountButton: (root: Element, o: any) => { const b = new Element('button'); b.textContent = o.label; b.addEventListener('click', o.onClick); root.append(b); },
       mountBanner: (root: Element, o: any) => root.append(o.title, o.body), mountSpinner: (root: Element, o: any) => root.append(o.label),
       mountBadge: (root: Element, o: any) => root.append(o.label),
       mountSelect: (root: Element, o: any) => { selects.push(o); const b = new Element('button'); b.className = 'oc-sdk-trigger'; b.setAttribute('aria-label', o.label); root.append(b); } },
@@ -112,7 +112,7 @@ test('header links come only from the verified main session, as literal localize
   const snapshot = (records: Map<string, object[]>) => ({ ...live.EMPTY_LIVE, projectsState: 'ready', sessions: new Map([...records].map(([p, r]) => [p, { state: 'ready', records: r }])) });
   const owned = snapshot(new Map([['project', [record('A', 'project', metadata), record('C', 'project', { links: [{ title: 'Child link', kind: 'issue', url: 'https://example.invalid/child' }] })]]]));
   const plan = { sourceId: 'source', directory: '/fixture/Alpha', ownerSessionId: 'A' };
-  const expected = { en: ['Linked in OpenChamber', 'Host-linked change: ', 'and more'], ru: ['Связано в OpenChamber', 'Изменение, связанное в хосте: ', 'и другие'], 'zh-CN': ['OpenChamber 中的关联', '宿主关联的变更: ', '还有更多'] } as const;
+  const expected = { en: ['Linked in AiWorker', 'Host-linked change: ', 'and more'], ru: ['Связано в AiWorker', 'Изменение, связанное в хосте: ', 'и другие'], 'zh-CN': ['AiWorker 中的关联', '宿主关联的变更: ', '还有更多'] } as const;
   for (const locale of ['en', 'ru', 'zh-CN'] as const) {
     const opened: string[] = [];
     const env = { locale, boundSource: 'source', unverifiedSources: new Set(), live: owned, openLinkedWorkUrl: (url: string) => opened.push(url) };

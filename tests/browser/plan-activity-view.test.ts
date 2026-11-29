@@ -40,7 +40,7 @@ const output = ts.transpileModule(readFileSync(url, 'utf8'), {
 const view = {} as typeof components;
 runInNewContext(output, {
   exports: view, document: { createElement: (tag: string) => new Element(tag) },
-  require: (name: string) => name === '@openchamber/sdk/ui' || name === './primitives.ts' ? {} : modules(name),
+  require: (name: string) => name === '@aiworker/sdk/ui' || name === './primitives.ts' ? {} : modules(name),
 });
 const plan = { ...parsePlansPage(JSON.stringify(plansPage([P1]))).data[0], revision: 24 };
 const time = '2026-04-22T00:00:00.000Z';

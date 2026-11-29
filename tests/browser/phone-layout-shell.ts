@@ -7,7 +7,7 @@
 // NOT native-host, relay or physical-phone proof.
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
-import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@aiworker/sdk';
 import type { BlockerItemInput, Request } from '../../shared/progress.ts';
 import { createProgressServer } from '../../service/server.ts';
 import { productionFixture } from '../fixtures/production.ts';

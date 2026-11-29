@@ -1,13 +1,13 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/brand/agent-progress-header-dark.svg">
-    <img src="docs/images/brand/agent-progress-header-light.svg" alt="Agent Progress — an OpenChamber extension" width="1600">
+    <img src="docs/images/brand/agent-progress-header-light.svg" alt="Agent Progress — an AiWorker extension" width="1600">
   </picture>
 </h1>
 
 **See the plan. Follow the work. Know what was actually reported.**
 
-Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) extension that turns your agents' plans into a calm, live progress view. One glance tells you what's done, what's running, what's blocked and what needs you. When you want more, the detail is one click away.
+Agent Progress is an AiWorker extension that turns your agents' plans into a calm, live progress view. One glance tells you what's done, what's running, what's blocked and what needs you. When you want more, the detail is one click away.
 
 <p align="center">
   <img src="docs/images/readme/map-arrows.gif" alt="Animated dependency map on the fullscreen board: arrows connect tasks that must finish first, blue beads move from a task in progress, and a blocked prerequisite has a stop bar before its arrowhead" width="860">
@@ -56,13 +56,9 @@ Agent Progress is an [OpenChamber](https://github.com/openchamber/openchamber) e
 
 ## Get started
 
-1. In **OpenChamber → Settings → Extensions**, install from this Git URL:
+1. In **AiWorker → Settings → Extensions**, add the folder containing this package (or install the adapted build from your own Git fork).
 
-   ```text
-   https://github.com/Phototonic/openchamber-progress.git
-   ```
-
-2. Review the **Add a plugin to OpenCode** disclosure and choose **Allow and enable**. The plugin runs with your account's full access inside OpenCode.
+2. Review the capability request and approve **sessions**, **service** and **opencodePlugin**. The plugin and its local service run with your account's access.
 3. In **Agent progress**, open the **Settings** gear and choose **Setup**. Review what changes on your computer, then confirm. Setup creates a private progress folder, connects it to OpenCode, turns on recording and checks that it works. No global plugin installation is needed. Agents with `agent_progress_report` receive guidance without special prompts or agent names; reporting still depends on the agent following that guidance.
 
 No build step or dependency install is needed. Prefer a download? Each version is also published as a ZIP on [GitHub Releases](https://github.com/Phototonic/openchamber-progress/releases).

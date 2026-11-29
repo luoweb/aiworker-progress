@@ -13,7 +13,7 @@ await writeFile(path.join(root, 'binding.json'), JSON.stringify(descriptor), { m
 await writeFile(path.join(root, 'extension/build/service/probe-binding.json'), JSON.stringify(descriptor), { mode: 0o600 });
 await copyFile('build/service/main.js', path.join(root, 'extension/build/service/main.js'));
 const manifest = JSON.parse(await Bun.file('package.json').text());
-await writeFile(path.join(root, 'extension/package.json'), JSON.stringify({ name: manifest.name, version: manifest.version, type: 'module', openchamber: manifest.openchamber }, null, 2));
+await writeFile(path.join(root, 'extension/package.json'), JSON.stringify({ name: manifest.name, version: manifest.version, type: 'module', aiworker: manifest.aiworker }, null, 2));
 // Designer-authored files only; no generated HTML or guest JS here.
 if (await lstat('ui').catch(() => null)) await cp('ui', path.join(root, 'extension/ui'), { recursive: true });
 console.log(JSON.stringify({ root, extension: path.join(root, 'extension'), descriptor: path.join(root, 'binding.json'), status: 'prepared-not-installed', guestEntriesMustExist: ['ui/panel/index.html', 'ui/status/index.html', 'ui/page/index.html'] }, null, 2));

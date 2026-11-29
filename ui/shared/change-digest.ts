@@ -127,7 +127,7 @@ const cleanupOf = (p: PlanView) => `${p.cleanup?.state ?? 'visible'}:${p.cleanup
 const sameBinding = (a: CheckpointIdentity['binding'], b: { sourceId: string | null; verified: boolean }) => a.sourceId === b.sourceId && a.verified === b.verified;
 
 export const REVIEW_COPY: Record<CheckpointFailure, string> = {
-  unsupported: 'This OpenChamber version can’t save a review point on this device.',
+  unsupported: 'This AiWorker version can’t save a review point on this device.',
   denied: 'Saving a review point was refused in this profile.',
   quota: 'Storage for this extension is full in this profile, so the review point wasn’t saved.',
   malformed: 'The saved review point in this profile is unreadable.',
@@ -135,7 +135,7 @@ export const REVIEW_COPY: Record<CheckpointFailure, string> = {
   disagreement: 'The review point in this profile kept changing while it was read.',
 };
 const RU_REVIEW_COPY: typeof REVIEW_COPY = {
-  unsupported: 'Эта версия OpenChamber не поддерживает сохранение точки просмотра на устройстве.',
+  unsupported: 'Эта версия AiWorker не поддерживает сохранение точки просмотра на устройстве.',
   denied: 'Сохранение точки просмотра отклонено в этом профиле.',
   quota: 'Хранилище расширения в этом профиле заполнено, поэтому точка просмотра не сохранена.',
   malformed: 'Сохранённая точка просмотра в этом профиле нечитаема.',
@@ -143,7 +143,7 @@ const RU_REVIEW_COPY: typeof REVIEW_COPY = {
   disagreement: 'Точка просмотра в этом профиле менялась во время чтения.',
 };
 const ZH_REVIEW_COPY: typeof REVIEW_COPY = {
-  unsupported: '此 OpenChamber 版本无法在此设备保存审阅点。',
+  unsupported: '此 AiWorker 版本无法在此设备保存审阅点。',
   denied: '此配置文件拒绝保存审阅点。',
   quota: '此配置文件中扩展的存储空间已满，未保存审阅点。',
   malformed: '此配置文件中保存的审阅点无法读取。',

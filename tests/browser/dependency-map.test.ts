@@ -25,8 +25,8 @@ async function until(predicate: () => boolean) {
 }
 test('complete HTTP pairing, bounded retries, independent readings and retired continuations', async () => {
   const f = searchFixture(false); seedMapFixture(f);
-  const server = createProgressServer(f.store, 'synthetic-token'); server.listen(0, 'localhost'); await once(server, 'listening');
-  const base = `http://localhost:${(server.address() as AddressInfo).port}`;
+  const server = createProgressServer(f.store, 'synthetic-token'); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const routes: string[] = []; let status = 200; let malformed = false; let hold: Promise<void> | null = null;
   const host: ServiceHost = { serviceRequest: async q => {
     routes.push(q.path);
@@ -159,7 +159,7 @@ test('complete HTTP pairing, bounded retries, independent readings and retired c
     runInNewContext(ts.transpileModule(readFileSync(new URL('../../ui/panel/main.ts', import.meta.url), 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText, { exports: {}, require: (name: string) => {
-      if (name === '@openchamber/sdk/ui') return { mountSelect: (_n: unknown, options: { onChange: typeof choosePlan }) => { choosePlan = options.onChange; } };
+      if (name === '@aiworker/sdk/ui') return { mountSelect: (_n: unknown, options: { onChange: typeof choosePlan }) => { choosePlan = options.onChange; } };
       if (name.endsWith('/app.ts')) return { startView: (spec: unknown) => { railSpec = spec; } };
       if (name.endsWith('/scope.ts')) return scope;
       if (name.endsWith('/plan-selection.ts')) return planSelection;
@@ -215,8 +215,8 @@ test('complete HTTP pairing, bounded retries, independent readings and retired c
 
 test('review regressions: expired same-revision detail ownership recovers; restart exhaustion stays Updating', async () => {
   const f = searchFixture(false); seedMapFixture(f);
-  const server = createProgressServer(f.store, 'synthetic-token'); server.listen(0, 'localhost'); await once(server, 'listening');
-  const base = `http://localhost:${(server.address() as AddressInfo).port}`;
+  const server = createProgressServer(f.store, 'synthetic-token'); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   let graphCalls = 0, graphReplies = 0, held: Promise<void> | null = null, restartFault = false;
   const host: ServiceHost = { serviceRequest: async q => {
     const hold = held;

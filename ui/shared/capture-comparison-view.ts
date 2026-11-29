@@ -1,4 +1,4 @@
-import { mountSelect } from '@openchamber/sdk/ui';
+import { mountSelect } from '@aiworker/sdk/ui';
 import { button, el, testid } from './components.ts';
 import type { CapturePanel, CaptureFailure } from './capture-comparison.ts';
 import type { DocumentState } from '../../shared/progress.ts';

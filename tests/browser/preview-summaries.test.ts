@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@aiworker/sdk';
 import type { Item, PlanSummary } from '../../shared/progress.ts';
 import { readDetail, MAX_DETAIL_PAGES, MAX_DETAIL_RESTARTS, type CompleteDetailResult, type DetailFailureCause, type DetailResult, type ServiceHost } from '../../ui/shared/source.ts';
 import { describeDetailFailure, formatHandoff, formatProgressUpdate, formatSummaryOnly, markdownLiteral } from '../../ui/shared/summary.ts';

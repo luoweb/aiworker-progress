@@ -5,11 +5,12 @@
     "": {
       "name": "openchamber-agent-progress-probe",
       "dependencies": {
-        "@openchamber/sdk": "2.7.1",
+        "@aiworker/sdk": "2.8.1",
         "@opencode/plugin": "2.1.4",
         "markdown-it": "15.0.3",
       },
       "devDependencies": {
+        "@openchamber/sdk": "2.7.1",
         "@types/node": "24.19.2",
         "typescript": "5.9.3",
       },
@@ -17,6 +18,8 @@
   },
   "packages": {
     "@ai-sdk/provider": ["@ai-sdk/provider@3.0.8", "", { "dependencies": { "json-schema": "^0.4.0" } }, "sha512-oGMAgGoQdBXbZqNG0Ze56CHjDZ1IDYOwGYxYjO5KLSlz5HiNQ9udIXsPZ61VWaHGZ5XW/jyjmr6t2xz2jGVwbQ=="],
+
+    "@aiworker/sdk": ["@aiworker/sdk@2.8.1", "", { "dependencies": { "zod": "^4.3.6" }, "bin": { "openchamber-guest-check": "scripts/check-guest.ts", "openchamber-guest-bundle": "scripts/bundle-guest.ts" } }, "sha512-pmPPcjNCGEFDvtCzFAibCoXMxPiGnrHpbgm48eSfjD4qk0lnl76pW1q+3+JePoFXl60go8o4T22rvEC7VyrxHA=="],
 
     "@aws-crypto/crc32": ["@aws-crypto/crc32@5.2.0", "", { "dependencies": { "@aws-crypto/util": "^5.2.0", "@aws-sdk/types": "^3.222.0", "tslib": "^2.6.2" } }, "sha512-nLbCWqQNgUiwwtFsen1AdzAtvuLRsQS8rYgMuxCrdKf9kOssamGLuPwyTY9wyYblNr9+1XM8v6zoDTPPSIeANg=="],
 

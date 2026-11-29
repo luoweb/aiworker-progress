@@ -4,9 +4,9 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "openchamber": {
+  "aiworker": {
     "apiVersion": 1,
-    "engines": { "openchamber": ">=2.7.1" },
+    "engines": { "aiworker": ">=2.8.0" },
     "contributes": {
       "opencodePlugin": "build/companion",
       "tools": [
@@ -14,7 +14,7 @@
       ],
       "panel": { "id": "agent-progress-probe", "name": "Agent progress", "icon": "checkbox-circle", "entry": "ui/panel/index.html", "mobile": true },
       "statusSection": { "entry": "ui/status/index.html", "title": "Agent progress", "height": 160 },
-      "page": { "entry": "ui/page/index.html", "title": "Agent progress", "mobile": true },
+      "page": { "entry": "ui/page/index.html", "title": "Agent progress / 智能体进度", "mobile": true },
       "background": { "entry": "background/index.html" },
       "actions": [
         { "id": "open-progress", "label": "Open Agent Progress", "where": "session", "mode": "open" },
@@ -39,17 +39,19 @@
     "promote": "node --experimental-strip-types scripts/promote.ts",
     "package": "bun run build:all && node --experimental-strip-types scripts/package.ts",
     "verify:package": "bun run build:all && node --experimental-strip-types scripts/verify-package.ts",
-    "bundle:guest": "openchamber-guest-bundle",
+    "bundle:guest": "bun node_modules/@aiworker/sdk/scripts/bundle-guest.ts",
+    "check:guest": "bun node_modules/@aiworker/sdk/scripts/check-guest.ts",
     "prepare:probe": "bun run build:all && bun scripts/prepare-probe.ts",
     "setup": "bun run build:all && node build/setup/main.js",
     "check": "bun run build:all && bun run typecheck && node --experimental-strip-types --test tests/backend/*.test.ts && node --experimental-strip-types scripts/package.ts && node --experimental-strip-types scripts/verify-package.ts"
   },
   "dependencies": {
-    "@openchamber/sdk": "2.7.1",
+    "@aiworker/sdk": "2.8.1",
     "@opencode/plugin": "2.1.4",
     "markdown-it": "15.0.3"
   },
   "devDependencies": {
+    "@openchamber/sdk": "2.7.1",
     "@types/node": "24.19.2",
     "typescript": "5.9.3"
   }

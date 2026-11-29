@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@aiworker/sdk';
 import ts from 'typescript';
 import { LIMITS, type PlanActivityRow } from '../../shared/progress.ts';
 import { EMPTY_LIVE } from '../../ui/shared/live.ts';
@@ -98,8 +98,8 @@ function frame() {
     setTimeout: () => 1, clearTimeout() {},
     require(name: string) {
       if (name in appCountsModules) return appCountsModules[name];
-      if (name === '@openchamber/sdk') return { connectHost: () => host };
-      if (name === '@openchamber/sdk/ui') return { applyHostReady() {} };
+      if (name === '@aiworker/sdk') return { connectHost: () => host };
+      if (name === '@aiworker/sdk/ui') return { applyHostReady() {} };
       if (name === './phone-layout.ts') return { applyDeviceHooks() {} };
       if (name === './setup.ts') return { retireSetupSteps() {} };
       if (name === './components.ts') return { el: node, refreshLabels() {}, retireReadingUi() {}, beginInfoPaint() {}, commitInfoPaint() {} };

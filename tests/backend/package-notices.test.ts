@@ -31,7 +31,7 @@ function fixture(kind:'extension'|'companion') {
 
 test('known grants, embedded credits and complete Apache terms are retained in Git notice material',()=>{
   const text=readFileSync(path.join(repository,'THIRD_PARTY_NOTICES.md'),'utf8');
-  for(const pkg of ['@openchamber/sdk','zod','effect']) {
+  for(const pkg of ['@aiworker/sdk','zod','effect']) {
     const upstream=readFileSync(path.join(repository,'node_modules',pkg,'LICENSE'),'utf8').trim();
     assert.ok(text.includes(upstream),`complete installed ${pkg} grant`);
   }

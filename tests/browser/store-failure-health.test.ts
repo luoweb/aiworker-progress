@@ -20,7 +20,7 @@ import * as i18n from '../../ui/shared/i18n.ts';
 import { EMPTY_LIVE } from '../../ui/shared/live.ts';
 import { contextListScope } from '../../ui/shared/scope.ts';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
-import type { GuestRequest, GuestRequestResult, HostReadyContext } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult, HostReadyContext } from '@aiworker/sdk';
 import type { ReadFailure } from '../../ui/shared/source.ts';
 import { HEALTH, HEALTH_UNCONFIGURED, plansPage, planPage, setupRead, envelope, docRef, summary } from './fixtures.ts';
 import {parseSetup,parseLastAction} from '../../ui/shared/adapter.ts';
@@ -223,7 +223,7 @@ test('schema diagnostics and 503 replies render incompatible copy; host failure 
   }).outputText,{
     exports:components,
     document:{createElement:()=>({dataset:{},setAttribute(){}})},
-    require:(name:string)=>name==='@openchamber/sdk/ui'?{mountBanner:(_slot:unknown,value:typeof banner)=>{banner=value;}}:name==='./i18n.ts'?i18n:{},
+    require:(name:string)=>name==='@aiworker/sdk/ui'?{mountBanner:(_slot:unknown,value:typeof banner)=>{banner=value;}}:name==='./i18n.ts'?i18n:{},
   });
   for(const [reply,kind] of [
     [response(failedHealth('schema')),'incompatible'],
@@ -238,7 +238,7 @@ test('schema diagnostics and 503 replies render incompatible copy; host failure 
     assert.equal(banner!.title,components.FAILURE_COPY[kind].title);
     assert.equal(banner!.body,components.FAILURE_COPY[kind].body);
     assert.equal(banner!.title,kind==='incompatible'?'Progress data needs an update':'Progress is not responding');
-    assert.equal(banner!.body,kind==='incompatible'?'Update Agent Progress in OpenChamber.':'Try again in a moment.');
+    assert.equal(banner!.body,kind==='incompatible'?'Update Agent Progress in AiWorker.':'Try again in a moment.');
   }
 });
 
@@ -285,8 +285,8 @@ function controller() {
     AbortController, queueMicrotask, performance, console, setTimeout: () => 1, clearTimeout() {},
     require: (name: string) => {
       if (name in appCountsModules) return appCountsModules[name];
-      if (name === '@openchamber/sdk') return { connectHost: () => host };
-      if (name === '@openchamber/sdk/ui') return { applyHostReady() {} };
+      if (name === '@aiworker/sdk') return { connectHost: () => host };
+      if (name === '@aiworker/sdk/ui') return { applyHostReady() {} };
       if (name === './phone-layout.ts') return { applyDeviceHooks() {} }; // presentation-only hook; phone-layout.test.ts covers the real module
       if (name === './source.ts') return source;
       if (name === './setup.ts') return { retireSetupSteps() {} };
