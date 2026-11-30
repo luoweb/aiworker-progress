@@ -177,7 +177,7 @@ async function clickSession(title: string) {
   }
   events.push({ src: 'step', kind: 'host-switched', t: now(), ms: null });
 }
-const barButton = (side: 'left' | 'right') => evalHost(`(()=>{const x=[...document.querySelectorAll('button')].filter(b=>/Agent progress/.test(b.getAttribute('aria-label')||'')).map(b=>({b,r:b.getBoundingClientRect()})).find(x=>${side === 'right' ? 'x.r.x>innerWidth-100' : 'x.r.x<innerWidth/2'});return x?[x.r.x+x.r.width/2,x.r.y+x.r.height/2]:null})()`);
+const barButton = (side: 'left' | 'right') => evalHost(`(()=>{const x=[...document.querySelectorAll('button')].filter(b=>/Agent progress|智能体进度/.test(b.getAttribute('aria-label')||'')).map(b=>({b,r:b.getBoundingClientRect()})).find(x=>${side === 'right' ? 'x.r.x>innerWidth-100' : 'x.r.x<innerWidth/2'});return x?[x.r.x+x.r.width/2,x.r.y+x.r.height/2]:null})()`);
 async function metrics(label: string) {
   await send('HeapProfiler.collectGarbage').catch(() => {});
   const m = Object.fromEntries((await send('Performance.getMetrics')).metrics.map((x: { name: string; value: number }) => [x.name, x.value]));
@@ -214,14 +214,14 @@ async function runStep(step: Step, label = '') {
     const open = await evalHost(`!![...document.querySelectorAll('iframe')].find(f=>/\\/ui\\/panel\\//.test(f.getAttribute('src')||'')&&f.offsetParent&&!f.closest('[inert]'))`);
     if ((step.rail === 'open') !== open) {
       const xy = await barButton('right');
-      if (!xy) throw new Error('no right-bar Agent progress button');
+      if (!xy) throw new Error('no right-bar progress button');
       await click(xy[0], xy[1]);
       await sleep(2500);
     }
     events.push({ src: 'step', kind: 'rail', t: now(), state: step.rail });
   } else if ('page' in step) {
     const xy = await barButton('left');
-    if (!xy) throw new Error('no Agent progress page entry');
+    if (!xy) throw new Error('no progress page entry');
     events.push({ src: 'step', kind: 'page-open', t: now() });
     await click(xy[0], xy[1]);
     await sleep(step.settle ?? 3000);

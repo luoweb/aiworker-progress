@@ -54,9 +54,9 @@ AiWorker web passes its current locale to each guest through
 `HostReadyContext.locale`; the extension uses it only for extension-owned text.
 Its host menu, rail and page entries are built from static manifest strings, and
 the SDK has no guest API to translate or replace them at runtime. The page menu
-title is therefore bilingual, **Agent progress / 智能体进度**, so Chinese readers
-see the translated name under every host locale; the fullscreen page heading and
-other extension-owned text still follow the selected catalog.
+title is therefore the single Chinese string **智能体进度** under every host locale;
+the fullscreen page heading and other extension-owned text still follow the
+selected catalog.
 
 One SDK **device** preference, `interface-language.v1`, stores only
 `{v: 1, preference: 'auto' | 'en' | 'ru' | 'zh-CN'}`. The host partitions it by browser

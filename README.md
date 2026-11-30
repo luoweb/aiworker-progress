@@ -59,7 +59,7 @@ Agent Progress is an AiWorker extension that turns your agents' plans into a cal
 1. In **AiWorker → Settings → Extensions**, add the folder containing this package (or install the adapted build from your own Git fork).
 
 2. Review the capability request and approve **sessions**, **service** and **opencodePlugin**. The plugin and its local service run with your account's access.
-3. In **Agent progress**, open the **Settings** gear and choose **Setup**. Review what changes on your computer, then confirm. Setup creates a private progress folder, connects it to OpenCode, turns on recording and checks that it works. No global plugin installation is needed. Agents with `agent_progress_report` receive guidance without special prompts or agent names; reporting still depends on the agent following that guidance.
+3. In **智能体进度**, open the **Settings** gear and choose **Setup**. Review what changes on your computer, then confirm. Setup creates a private progress folder, connects it to OpenCode, turns on recording and checks that it works. No global plugin installation is needed. Agents with `agent_progress_report` receive guidance without special prompts or agent names; reporting still depends on the agent following that guidance.
 
 No build step or dependency install is needed. Prefer a download? Each version is also published as a ZIP on [GitHub Releases](https://github.com/Phototonic/openchamber-progress/releases).
 

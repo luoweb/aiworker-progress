@@ -13,7 +13,7 @@ runs inside OpenCode with the account's access, like the extension's service.
 Declining approval or a host policy refusal is not bypassed. Installation approval
 alone does not authorize selecting existing progress data.
 
-Open **Agent progress → Setup**. Leave **Progress folder** empty to use the
+Open **智能体进度 → Setup**. Leave **Progress folder** empty to use the
 recommended private folder shown below the field (`openchamber-progress` inside
 the OpenCode data folder). To choose your own, enter the full (absolute) path to a
 private folder in your account. Review the resolved config/data scope and exact store.

@@ -5,8 +5,8 @@ import { parseManifestJson } from '@aiworker/sdk/schemas';
 
 const candidate=JSON.parse(readFileSync('package.json','utf8'));
 const presentation={match:'agent_progress_report',name:'Agent progress report',icon:'list-check-2',output:'text'};
-// Host menu labels come from static manifest strings: AiWorker web does not translate pageTitle.
-const pageTitle='Agent progress / 智能体进度';
+// Host menu labels come from static manifest strings: AiWorker web neither translates pageTitle nor exposes a runtime guest API.
+const pageTitle='智能体进度';
 
 test('candidate SDK parser retains exact neutral report identity and literal text, without outcome templates',()=>{
   const parsed=parseManifestJson(JSON.stringify(candidate));

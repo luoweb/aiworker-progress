@@ -14,7 +14,7 @@
       ],
       "panel": { "id": "agent-progress-probe", "name": "Agent progress", "icon": "checkbox-circle", "entry": "ui/panel/index.html", "mobile": true },
       "statusSection": { "entry": "ui/status/index.html", "title": "Agent progress", "height": 160 },
-      "page": { "entry": "ui/page/index.html", "title": "Agent progress / 智能体进度", "mobile": true },
+      "page": { "entry": "ui/page/index.html", "title": "智能体进度", "mobile": true },
       "background": { "entry": "background/index.html" },
       "actions": [
         { "id": "open-progress", "label": "Open Agent Progress", "where": "session", "mode": "open" },

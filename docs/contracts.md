@@ -1765,9 +1765,9 @@ the current file remains unverified. Age alone does not establish a mismatch.
 - directory/projectId are last reported metadata, not live SDK project labels.
 - Production panel ID intentionally STAYS `agent-progress-probe`; no change to
   ui/shared/config.ts is needed. The panel and status-section manifest titles stay
-  `Agent progress`; the static page-menu title is bilingual,
-  `Agent progress / 智能体进度`, because AiWorker web does not translate host menu
-  labels and offers no runtime guest API to change them. Companion plugin/skill ID
+  `Agent progress`; the static page-menu title is the single Chinese string
+  `智能体进度`, because AiWorker web neither translates host menu labels nor offers
+  a runtime guest API to change them. Companion plugin/skill ID
   is agent-progress; those IDs are independent of the panel ID.
 
 ## Frozen setup/control routes
