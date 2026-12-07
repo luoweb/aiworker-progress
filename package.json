@@ -12,7 +12,7 @@
       "tools": [
         { "match": "agent_progress_report", "name": "Agent progress report", "icon": "list-check-2", "output": "text" }
       ],
-      "panel": { "id": "agent-progress-probe", "name": "Agent progress", "icon": "checkbox-circle", "entry": "ui/panel/index.html", "mobile": true },
+      "panel": { "id": "agent-progress-probe", "name": "智能体进度", "icon": "checkbox-circle", "entry": "ui/panel/index.html", "mobile": true },
       "statusSection": { "entry": "ui/status/index.html", "title": "Agent progress", "height": 160 },
       "page": { "entry": "ui/page/index.html", "title": "智能体进度", "mobile": true },
       "background": { "entry": "background/index.html" },
