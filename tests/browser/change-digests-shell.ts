@@ -7,7 +7,7 @@
 // NOT native-host, relay or cross-device proof.
 import { createServer, type Server } from 'node:http';
 import { readFileSync } from 'node:fs';
-import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@aiworker/sdk';
 import { launchCleanupService } from '../fixtures/cleanup-service.ts';
 
 export const SOURCE = 'source-fixture';

@@ -1,4 +1,4 @@
-import type { GuestRequest } from '@openchamber/sdk';
+import type { GuestRequest } from '@aiworker/sdk';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test, { type TestContext } from 'node:test';

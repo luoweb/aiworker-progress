@@ -1,6 +1,6 @@
 // Board search DOM (docs/ui.md "Search"): the labelled form, explicit scope, chips, honest counts and
 // coverage, grouped results and explicit actions. Untrusted titles land through textContent only.
-import { mountSearchField, mountSpinner, type SelectOption } from '@openchamber/sdk/ui';
+import { mountSearchField, mountSpinner, type SelectOption } from '@aiworker/sdk/ui';
 import { mountLiveSelect } from './live-select.ts';
 import { button, el, emptyBlock, failureCopy, glyph, planLocation, quietAge, testid, type Env } from './components.ts';
 import { EMPTY_LIVE, sessionLabel } from './live.ts';

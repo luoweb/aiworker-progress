@@ -10,11 +10,11 @@ checkout. Historical built-dev evidence below describes its tested revision,
 not current development-branch installation support. See the
 [promotion guide](../CONTRIBUTING.md#versioned-main-promotions-and-releases).
 
-The current distribution requires **OpenChamber 2.8.2 or later** and builds with
-exactly **`@openchamber/sdk` 2.8.2**. The plugin SDK remains 2.1.4; the host floor
+The current distribution requires **AiWorker 2.8.0 or later** and builds with
+exactly **`@aiworker/sdk` 2.8.1**. The plugin SDK remains 2.1.4; the host floor
 does not change the independent OpenCode requirements. The installer enforces
 the declared floor; use an earlier supported Agent Progress release if you
-cannot upgrade OpenChamber.
+cannot upgrade AiWorker.
 
 The current floor is a distribution requirement, not a claim that every host
 or platform has been tested. The isolated Linux web 2.7.1 / independent OpenCode
@@ -784,9 +784,8 @@ releases are accepted but not separately certified. The test requires Node 24.x
 wrong-version binary fails closed; do not substitute the managed PATH launcher,
 download a runtime, or select the older installer-based native case for this check.
 
-The OpenCode runtime range is distinct from `@opencode/plugin`/client **2.1.4**
-and from the OpenChamber floor and build SDK listed under
-[current use and development](#current-use-and-development).
+The host range is distinct from `@opencode/plugin`/client **2.1.4** and the current
+build dependency `@aiworker/sdk` **2.8.1** (current candidate minimum AiWorker host **2.8.0**).
 Verified independent2.2.2 archive SHA-256:
 `3a38b8c284450a5ca81a2c1ebbf29ebe05e618518f095da0066652167eb0eb33`;
 executable SHA-256:

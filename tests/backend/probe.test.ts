@@ -7,7 +7,7 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { openProbeStore, snapshot, report } from '../../shared/probe-store.ts';
 import { counts } from '../../shared/contract.ts';
-import { parseManifestJson } from '@openchamber/sdk/schemas';
+import { parseManifestJson } from '@aiworker/sdk/schemas';
 
 function root() { return mkdtempSync('/tmp/opencode/agent-progress-probe-test-'); }
 test('fixture counts exclude group, skipped and relay; independent objectives', () => {

@@ -1,4 +1,4 @@
-import type { GuestTone } from '@openchamber/sdk';
+import type { GuestTone } from '@aiworker/sdk';
 import type { SessionPlanMarkPayload, SessionPlanMarkPresentation, SessionPlanMarkState } from './session-plan-marks-contract.ts';
 
 /** Languages the mark tooltip is written in; the same set as the guests' interface languages. */

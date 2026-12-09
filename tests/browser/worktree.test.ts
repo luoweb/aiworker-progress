@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { HostClient } from '@openchamber/sdk';
+import type { HostClient } from '@aiworker/sdk';
 import { EMPTY_LIVE, LiveWorkspace, coverageFor, liveLabel, type KnownWorktree, type LiveSnapshot } from '../../ui/shared/live.ts';
 import { applyFilters, filterOptions, NO_FILTERS, placeOf, projectsFor } from '../../ui/shared/scope.ts';
 import { parsePlansPage } from '../../ui/shared/adapter.ts';

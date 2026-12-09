@@ -4,7 +4,7 @@
 // string lands through textContent; colours come from host tokens in style.ts.
 // Kept apart from components.ts so a guest (or a test supplement) can mount a primitive without
 // the whole plan view; it depends only on the SDK kit.
-import { mountMenu, type MenuHandle, type MenuItem } from '@openchamber/sdk/ui';
+import { mountMenu, type MenuHandle, type MenuItem } from '@aiworker/sdk/ui';
 import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 
 const SVG = 'http://www.w3.org/2000/svg';

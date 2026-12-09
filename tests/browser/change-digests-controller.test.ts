@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { appCountsModules } from './app-counts-stub.ts';
-import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@aiworker/sdk';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
 import type { DigestPanel } from '../../ui/shared/change-digest.ts';
 import * as digestModule from '../../ui/shared/change-digest.ts';
@@ -119,8 +119,8 @@ function frame(label: string, svc: Proxy, device: Device, options: { account?: s
     window: { addEventListener: (name: string, fn: any) => { listeners[name] = fn; } },
     require: (name: string) => {
       if (name in appCountsModules) return appCountsModules[name];
-      if (name === '@openchamber/sdk') return { connectHost: () => host };
-      if (name === '@openchamber/sdk/ui') return { applyHostReady() {} };
+      if (name === '@aiworker/sdk') return { connectHost: () => host };
+      if (name === '@aiworker/sdk/ui') return { applyHostReady() {} };
       if (name === './phone-layout.ts') return { applyDeviceHooks() {} }; // presentation-only hook; phone-layout.test.ts covers the real module
       if (name === './source.ts') return source;
       if (name === './setup.ts') return { retireSetupSteps() {} };

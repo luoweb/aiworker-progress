@@ -4,7 +4,7 @@ import { canAssumeCompletion, completionOutcomes } from './completion-preview.ts
 import type { DigestEvents, ReadingState } from './model.ts';
 import { revisionCounts, scopeChart } from './scope-chart.ts';
 // DOM building blocks shared by the three surfaces. Every string lands through textContent.
-import { mountBadge, mountBanner, mountButton, mountEmpty, mountSelect, mountSpinner, type MenuItem, type SelectOption, type Tone } from '@openchamber/sdk/ui';
+import { mountBadge, mountBanner, mountButton, mountEmpty, mountSelect, mountSpinner, type MenuItem, type SelectOption, type Tone } from '@aiworker/sdk/ui';
 import type { Loadable, ReadingView, SummaryView, ViewContext } from './app.ts';
 import { languageMessages, resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { deriveDependencies, prerequisiteKey, type DerivedTask } from './dependency-derivation.ts';
@@ -669,9 +669,9 @@ export function planHeader(plan: PlanView, env: Env, headingLevel: 'h2' | 'h3' =
 }
 
 const SHELL_COPY = {
-  en: { more: 'More', back: 'Back', document: 'Plan document', history: 'History', sessions: 'Sessions', setup: 'Setup', troubleshooting: 'Troubleshooting', language: 'Language', automatic: 'Automatic (OpenChamber)', unsupported: "Follows OpenChamber’s language on this version.", progress: 'Copy progress update…', handoff: 'Copy handoff note…', advanced: 'Advanced details', newHistory: 'More, new history', help: 'Help & filters', all: 'Show all', unfinished: 'Unfinished', pending: 'not started', working: 'in progress', blocked: 'blocked', skipped: 'skipped', done: 'All done' },
-  ru: { more: 'Ещё', back: 'Назад', document: 'Документ плана', history: 'История', sessions: 'Сессии', setup: 'Настройка', troubleshooting: 'Устранение неполадок', language: 'Язык', automatic: 'Автоматически (OpenChamber)', unsupported: 'В этой версии используется язык OpenChamber.', progress: 'Скопировать прогресс…', handoff: 'Скопировать заметку для передачи…', advanced: 'Дополнительные сведения', newHistory: 'Ещё, есть новая история', help: 'Справка и фильтры', all: 'Показать всё', unfinished: 'Незавершённые', pending: 'не начато', working: 'в работе', blocked: 'заблокировано', skipped: 'пропущено', done: 'Всё выполнено' },
-  'zh-CN': { more: '更多', back: '返回', document: '计划文档', history: '历史', sessions: '会话', setup: '设置', troubleshooting: '故障排查', language: '语言', automatic: '自动（OpenChamber）', unsupported: '此版本跟随 OpenChamber 的语言。', progress: '复制进度更新…', handoff: '复制交接备注…', advanced: '高级详情', newHistory: '更多，有新历史', help: '帮助与筛选', all: '显示全部', unfinished: '未完成', pending: '未开始', working: '进行中', blocked: '受阻', skipped: '已跳过', done: '全部完成' },
+  en: { more: 'More', back: 'Back', document: 'Plan document', history: 'History', sessions: 'Sessions', setup: 'Setup', troubleshooting: 'Troubleshooting', language: 'Language', automatic: 'Automatic (AiWorker)', unsupported: "Follows AiWorker’s language on this version.", progress: 'Copy progress update…', handoff: 'Copy handoff note…', advanced: 'Advanced details', newHistory: 'More, new history', help: 'Help & filters', all: 'Show all', unfinished: 'Unfinished', pending: 'not started', working: 'in progress', blocked: 'blocked', skipped: 'skipped', done: 'All done' },
+  ru: { more: 'Ещё', back: 'Назад', document: 'Документ плана', history: 'История', sessions: 'Сессии', setup: 'Настройка', troubleshooting: 'Устранение неполадок', language: 'Язык', automatic: 'Автоматически (AiWorker)', unsupported: 'В этой версии используется язык AiWorker.', progress: 'Скопировать прогресс…', handoff: 'Скопировать заметку для передачи…', advanced: 'Дополнительные сведения', newHistory: 'Ещё, есть новая история', help: 'Справка и фильтры', all: 'Показать всё', unfinished: 'Незавершённые', pending: 'не начато', working: 'в работе', blocked: 'заблокировано', skipped: 'пропущено', done: 'Всё выполнено' },
+  'zh-CN': { more: '更多', back: '返回', document: '计划文档', history: '历史', sessions: '会话', setup: '设置', troubleshooting: '故障排查', language: '语言', automatic: '自动（AiWorker）', unsupported: '此版本跟随 AiWorker 的语言。', progress: '复制进度更新…', handoff: '复制交接备注…', advanced: '高级详情', newHistory: '更多，有新历史', help: '帮助与筛选', all: '显示全部', unfinished: '未完成', pending: '未开始', working: '进行中', blocked: '受阻', skipped: '已跳过', done: '全部完成' },
 } satisfies Record<InterfaceLanguage, Record<string, string>>;
 export const shellCopy = (locale: string) => {
   const language = resolveLanguage('auto', locale);
@@ -1060,9 +1060,9 @@ const HOST_LINK_LABELS: Record<InterfaceLanguage, { agent: string; issue: string
 
 /** `hidden`: chips that did not fit the row; `all`: every link, when no chip fits beside the label. */
 const LINKED_WORK_COPY: Record<InterfaceLanguage, { label: string; more: string; hidden: (n: string) => string; all: (n: string) => string }> = {
-  en: { label: 'Linked in OpenChamber', more: 'and more', hidden: n => `${n} more`, all: n => `${n} linked` },
-  ru: { label: 'Связано в OpenChamber', more: 'и другие', hidden: n => `ещё ${n}`, all: n => `Связи: ${n}` },
-  'zh-CN': { label: 'OpenChamber 中的关联', more: '还有更多', hidden: n => `还有 ${n} 个`, all: n => `${n} 个关联` },
+  en: { label: 'Linked in AiWorker', more: 'and more', hidden: n => `${n} more`, all: n => `${n} linked` },
+  ru: { label: 'Связано в AiWorker', more: 'и другие', hidden: n => `ещё ${n}`, all: n => `Связи: ${n}` },
+  'zh-CN': { label: 'AiWorker 中的关联', more: '还有更多', hidden: n => `还有 ${n} 个`, all: n => `${n} 个关联` },
 };
 let linkedWorkIds = 0;
 
@@ -2618,11 +2618,11 @@ export function advancedDetails<U>(vc: ViewContext<U>, plan: PlanView | null, ex
 export const FAILURE_COPY: Record<ReadFailure['kind'], { title: string; body: string }> = {
   'not-approved': { title: 'Progress needs permission', body: 'Allow this extension in Settings → Extensions to show agent progress.' },
   paused: { title: 'Progress is paused', body: 'This extension is paused in Settings → Extensions.' },
-  disconnected: { title: 'Lost connection to OpenChamber', body: 'Progress will update again when the connection returns.' },
+  disconnected: { title: 'Lost connection to AiWorker', body: 'Progress will update again when the connection returns.' },
   unavailable: { title: 'Progress is not responding', body: 'Try again in a moment.' },
   busy: { title: 'Progress is busy', body: 'Try again shortly.' },
   damaged: { title: 'Progress data is damaged', body: 'Nothing was reset; follow the setup guide to recover it.' },
-  incompatible: { title: 'Progress data needs an update', body: 'Update Agent Progress in OpenChamber.' },
+  incompatible: { title: 'Progress data needs an update', body: 'Update Agent Progress in AiWorker.' },
   invalid: { title: 'Progress could not be read', body: 'The progress service sent a reply this view could not use.' },
   'not-found': { title: 'That plan is no longer available', body: 'Choose another plan.' },
   'setup-lost': { title: 'Progress setup can’t be read right now', body: 'Check Setup; nothing was changed or deleted.' },
@@ -2633,11 +2633,11 @@ const FAILURES: Record<InterfaceLanguage, typeof FAILURE_COPY> = {
   ru: {
     'not-approved': { title: 'Прогрессу нужно разрешение', body: 'Разрешите это расширение в Settings → Extensions, чтобы показать прогресс агентов.' },
     paused: { title: 'Прогресс приостановлен', body: 'Это расширение приостановлено в Settings → Extensions.' },
-    disconnected: { title: 'Соединение с OpenChamber потеряно', body: 'Прогресс снова начнёт обновляться после восстановления соединения.' },
+    disconnected: { title: 'Соединение с AiWorker потеряно', body: 'Прогресс снова начнёт обновляться после восстановления соединения.' },
     unavailable: { title: 'Прогресс не отвечает', body: 'Повторите попытку чуть позже.' },
     busy: { title: 'Прогресс занят', body: 'Повторите попытку чуть позже.' },
     damaged: { title: 'Данные прогресса повреждены', body: 'Ничего не сброшено; следуйте руководству по восстановлению.' },
-    incompatible: { title: 'Данные прогресса требуют обновления', body: 'Обновите Agent Progress в OpenChamber.' },
+    incompatible: { title: 'Данные прогресса требуют обновления', body: 'Обновите Agent Progress в AiWorker.' },
     invalid: { title: 'Не удалось прочитать прогресс', body: 'Сервис прогресса прислал ответ, который это представление не смогло использовать.' },
     'not-found': { title: 'Этот план больше недоступен', body: 'Выберите другой план.' },
     'setup-lost': { title: 'Сейчас не удаётся прочитать настройки прогресса', body: 'Проверьте настройку; ничего не изменено и не удалено.' },
@@ -2646,11 +2646,11 @@ const FAILURES: Record<InterfaceLanguage, typeof FAILURE_COPY> = {
   'zh-CN': {
     'not-approved': { title: '进度需要权限', body: '请在设置 → 扩展中允许此扩展，以显示智能体进度。' },
     paused: { title: '进度已暂停', body: '此扩展已在设置 → 扩展中暂停。' },
-    disconnected: { title: '与 OpenChamber 的连接已断开', body: '连接恢复后进度会再次更新。' },
+    disconnected: { title: '与 AiWorker 的连接已断开', body: '连接恢复后进度会再次更新。' },
     unavailable: { title: '进度未响应', body: '请稍后重试。' },
     busy: { title: '进度正忙', body: '请稍后重试。' },
     damaged: { title: '进度数据已损坏', body: '未重置任何内容，请按照设置指南恢复。' },
-    incompatible: { title: '进度数据需要更新', body: '请在 OpenChamber 中更新 Agent Progress。' },
+    incompatible: { title: '进度数据需要更新', body: '请在 AiWorker 中更新 Agent Progress。' },
     invalid: { title: '无法读取进度', body: '进度服务返回了此视图无法使用的响应。' },
     'not-found': { title: '该计划已不再可用', body: '请选择其他计划。' },
     'setup-lost': { title: '暂时无法读取进度设置', body: '请检查设置，未更改或删除任何内容。' },

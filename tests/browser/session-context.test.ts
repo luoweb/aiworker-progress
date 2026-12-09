@@ -17,7 +17,7 @@ import { EMPTY_LIVE, LiveWorkspace, hostWorkContext, projectFor, type LiveSnapsh
 import { contextListScope, contextScope, pageListScope, NO_FILTERS, placeOf } from '../../ui/shared/scope.ts';
 import { parsePlansPage } from '../../ui/shared/adapter.ts';
 import type { ViewContext, ViewSpec } from '../../ui/shared/app.ts';
-import type { GuestRequest, GuestRequestResult, HostReadyContext } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult, HostReadyContext } from '@aiworker/sdk';
 import { HEALTH, SRC, OTHER_SRC, plansPage, planPage, summary, setupRead, envelope, docRef } from './fixtures.ts';
 
 const items = [{ id: 'task', title: 'Reported work', kind: 'task' as const, status: 'done' as const }];
@@ -106,8 +106,8 @@ function controller(board = false, beforeUiChange?: (previous: Ui, next: Ui) => 
     clearTimeout: (id: number) => { timers.delete(id); },
     require: (name: string) => {
       if (name in appCountsModules) return appCountsModules[name];
-      if (name === '@openchamber/sdk') return { connectHost: () => host };
-      if (name === '@openchamber/sdk/ui') return { applyHostReady() {} };
+      if (name === '@aiworker/sdk') return { connectHost: () => host };
+      if (name === '@aiworker/sdk/ui') return { applyHostReady() {} };
       if (name === './phone-layout.ts') return { applyDeviceHooks() {} }; // presentation-only hook; phone-layout.test.ts covers the real module
       if (name === './source.ts') return source;
       if (name === './setup.ts') return { retireSetupSteps() { setupRetirements++; } };
@@ -329,7 +329,7 @@ test('focus on the reset control is handed to the resulting ordinary heading onc
 });
 
 test('native manifest action adds no payload or capability and leaves both background actions unchanged', () => {
-  const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).openchamber.contributes;
+  const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).aiworker.contributes;
   assert.deepEqual(manifest.actions.find((v: { id: string }) => v.id === 'open-progress'), { id: 'open-progress', label: 'Open Agent Progress', where: 'session', mode: 'open' });
   assert.deepEqual(manifest.actions.filter((v: { id: string }) => v.id !== 'open-progress'), [
     { id: 'insert-handoff', label: 'Insert handoff', where: 'session', mode: 'background' },

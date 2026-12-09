@@ -125,7 +125,7 @@ function frame(surface: 'page' | 'panel', scan = false, active = false, activeCa
     window: { addEventListener: (key: string, fn: any) => { listeners[key] = fn; } },
     require: (name: string) => ({
       ...appCountsModules,
-      '@openchamber/sdk': { connectHost: () => host }, '@openchamber/sdk/ui': { applyHostReady() {} },
+      '@aiworker/sdk': { connectHost: () => host }, '@aiworker/sdk/ui': { applyHostReady() {} },
        './source.ts': source, './cleanup.ts': cleanup, './refresh.ts': refresh, './language.ts': language, './session-context.ts': sessionContext, './path.ts': path,
        './change-digest-checkpoint.ts': checkpoints,
       './phone-layout.ts': { applyDeviceHooks() {} }, './setup.ts': { retireSetupSteps() {} },

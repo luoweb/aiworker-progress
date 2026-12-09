@@ -13,6 +13,8 @@ export class ManagedBindingError extends Error {
 }
 function need(value: unknown, code?: ManagedSetupErrorCode): asserts value { if (!value) throw new ManagedBindingError(code); }
 const markerText = '{"product":"openchamber-agent-progress-managed","format":1}';
+/** The host names each guest's private data directory after its manifest id. */
+const AIWORKER_GUEST_ID = 'agent-progress-probe';
 /** Validate syntax and every existing ancestor, including dangling links. Never creates. */
 export function managedPath(value: string, missing = false): string {
   if (windows) return windowsPath(value, missing);
@@ -27,7 +29,12 @@ export function managedPath(value: string, missing = false): string {
 }
 /** The service's observation is not proof of an active runtime's scope. Each consumer verifies independently. */
 export function managedSourceRoots(env: NodeJS.ProcessEnv = process.env) {
-  need(!env.OPENCODE_DB && !env.OPENCODE_CONFIG_DIR, 'managed-scope-unsupported');
+  // AiWorker injects OPENCODE_CONFIG_DIR into every OpenCode process it starts.
+  // There it marks the host-owned config, not a user-selected effective scope;
+  // AIWORKER_DATA_DIR identifies that case. Every other override still fails
+  // closed, and OPENCODE_DB remains unsupported in every host.
+  const aiworkerHost = env.AIWORKER_DATA_DIR !== undefined;
+  need(!env.OPENCODE_DB && !(env.OPENCODE_CONFIG_DIR !== undefined && !aiworkerHost), 'managed-scope-unsupported');
   if(windows){
     const home=env.HOME??homedir();
     const config=env.XDG_CONFIG_HOME??path.join(home,'.config'),data=env.XDG_DATA_HOME??path.join(home,'.local/share');
@@ -40,8 +47,19 @@ export function managedSourceRoots(env: NodeJS.ProcessEnv = process.env) {
   const home = () => managedPath(env.HOME ?? homedir(), true);
   const base = (key: 'XDG_DATA_HOME' | 'XDG_CONFIG_HOME', fallback: string) =>
     managedPath(env[key] !== undefined ? env[key]! : path.join(home(), fallback), true);
-  return { configRoot: managedPath(path.join(base('XDG_CONFIG_HOME', '.config'), 'opencode'), true),
-    dataRoot: managedPath(path.join(base('XDG_DATA_HOME', '.local/share'), 'opencode'), true) };
+  const configRoot = managedPath(path.join(base('XDG_CONFIG_HOME', '.config'), 'opencode'), true);
+  // AiWorker mounts the conventional ~/.local/share/opencode path as a symlink
+  // and gives each service a private, canonical guest data directory. The
+  // service has that directory directly; its OpenCode companion derives the
+  // same path from the host data directory and this extension's manifest id.
+  // An explicit XDG data override still wins in both processes.
+  const aiworkerData = env.XDG_DATA_HOME === undefined
+    ? env.AIWORKER_SERVICE_DATA_DIR ?? (aiworkerHost ? path.join(env.AIWORKER_DATA_DIR!, 'guest-data', AIWORKER_GUEST_ID) : undefined)
+    : undefined;
+  const dataRoot = aiworkerData
+    ? managedPath(aiworkerData, true)
+    : managedPath(path.join(base('XDG_DATA_HOME', '.local/share'), 'opencode'), true);
+  return { configRoot, dataRoot };
 }
 /** Fresh recommendation only; inspection still validates the actual target. */
 export const managedDefaultStoreRoot = (dataRoot: string) => path.join(dataRoot, 'openchamber-progress');

@@ -1,5 +1,5 @@
 // Reads through the host proxy. The guest never sees the service port or bearer.
-import { GUEST_REQUEST_TIMEOUT_MS, type GuestRequest, type GuestRequestResult } from '@openchamber/sdk';
+import { GUEST_REQUEST_TIMEOUT_MS, type GuestRequest, type GuestRequestResult } from '@aiworker/sdk';
 import { PLAN_USER_CANCEL_PATH, type UserCancelRequest } from '../../shared/user-cancel.ts';
 import type { CancelResult } from './plan-user-cancel.ts';
 import type { DetailSnapshot as SharedDetailSnapshot, DetailFailureCause } from '../../shared/summary-types.ts';

@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
-import { parseManifestJson } from '@openchamber/sdk/schemas';
+import { parseManifestJson } from '@aiworker/sdk/schemas';
 import { VERSION,MANAGED_ACTION_CODES } from '../shared/progress.ts';
 import {MANAGED_STEP_CODES,MANAGED_INSPECTION_STEPS,type ManagedStepRequest,type ManagedStepResponse} from '../shared/managed-steps.ts';
 import {randomUUID} from 'node:crypto';
@@ -89,7 +89,7 @@ async function verifyPackage() {
     }
     verifyCompanionEntry(extension);verifyCompanionEntry(`${root}/extension`);
     const manifest=JSON.parse(readFileSync(`${extension}/package.json`,'utf8'));assert.equal(parseManifestJson(JSON.stringify(manifest)).ok,true);assert.equal(VERSION,2);
-    assert.equal(manifest.openchamber.contributes.panel.id,'agent-progress-probe');
+    assert.equal(manifest.aiworker.contributes.panel.id,'agent-progress-probe');
     for(const surface of ['ui/panel','ui/status','ui/page','background']){assert.match(readFileSync(`${extension}/${surface}/index.html`,'utf8'),/src=["'](?:\.\/)?main\.js["']/);assert.doesNotMatch(readFileSync(`${extension}/${surface}/main.js`,'utf8'),/^\s*(?:import\s|export\s)/m);}
     const inventory=path.resolve(`build/artifacts/entries-${RELEASE}.sha256`),before=readFileSync(inventory,'utf8');run(['--experimental-strip-types',path.resolve('scripts/package.ts')]);assert.equal(readFileSync(inventory,'utf8'),before);
     phase='live packaged HTTP verification';console.log(run(['--experimental-strip-types',path.resolve('scripts/verify-live-package.ts'),extension]));

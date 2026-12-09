@@ -1,5 +1,5 @@
 import { setImmediate } from 'node:timers/promises';
-import { MENTIONS_ITEMS_MAX, MENTION_TITLE_MAX, MENTION_TEXT_MAX, MENTIONS_RESOLVE_TIMEOUT_MS } from '@openchamber/sdk';
+import { MENTIONS_ITEMS_MAX, MENTION_TITLE_MAX, MENTION_TEXT_MAX, MENTIONS_RESOLVE_TIMEOUT_MS } from '@aiworker/sdk';
 import { identifier, countItems, ProgressError, requireProgress as need, type Item, type Contribution } from '../shared/progress.ts';
 import { validateDigestSnapshot } from '../shared/change-digest.ts';
 import { queryTokens, searchMatches } from '../shared/plan-task-search.ts';

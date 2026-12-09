@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks';
-import { ServiceHostError, type ServiceHost } from '@openchamber/sdk';
+import { ServiceHostError, type ServiceHost } from '@aiworker/sdk';
 import { sessionPlanMarkPayload } from './session-plan-mark-design.ts';
 import {
   SESSION_PLAN_MARK_LIMITS as LIMITS,

@@ -31,7 +31,7 @@ function findChromium() {
 mkdirSync('/tmp/opencode', { recursive: true });
 const work = mkdtempSync('/tmp/opencode/managed-migration-qa-');
 // Source build of the page guest only, with the SDK's own guest bundler.
-const built = spawnSync('bun', [resolve('node_modules/@openchamber/sdk/scripts/bundle-guest.ts'), 'ui/page/main.ts', join(work, 'page.js')], { encoding: 'utf8', timeout: 120_000 });
+const built = spawnSync('bun', [resolve('node_modules/@aiworker/sdk/scripts/bundle-guest.ts'), 'ui/page/main.ts', join(work, 'page.js')], { encoding: 'utf8', timeout: 120_000 });
 if (built.status !== 0) throw new Error(`source build failed: ${built.stderr.slice(0, 400)}`);
 
 const LIGHT = { background: '#fafafa', elevated: '#ffffff', foreground: '#202124', muted: '#64676e', subtle: '#74777e', border: '#dedfe3', hover: '#f0f1f3', selection: '#e7eefb', focus: '#376bc4', primary: '#316ac3', mutedSurface: '#f3f4f6', elevatedForeground: '#202124', active: '#e7e9ed', selectionForeground: '#173964', primaryForeground: '#ffffff', primaryText: '#24579e', successText: '#237044', warningText: '#855900', errorText: '#ad3030', infoText: '#24579e', success: '#27824d', warning: '#a66c00', error: '#c23d3d', info: '#316ac3', font: 'system-ui, sans-serif', mono: 'monospace', radius: '6px' };

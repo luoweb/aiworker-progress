@@ -1,4 +1,4 @@
-import { SERVICE_MARKS_MAX, SERVICE_MARK_RATE_MAX, type ServiceMark } from '@openchamber/sdk';
+import { SERVICE_MARKS_MAX, SERVICE_MARK_RATE_MAX, type ServiceMark } from '@aiworker/sdk';
 import type { Counts } from '../shared/progress.ts';
 
 export const SESSION_PLAN_MARK_STATES = ['needs-you', 'blocked', 'in-progress'] as const;

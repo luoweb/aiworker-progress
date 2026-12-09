@@ -5,7 +5,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { GUEST_STATUS_SECTION_HEIGHT_MAX } from '@openchamber/sdk';
+import { GUEST_STATUS_SECTION_HEIGHT_MAX } from '@aiworker/sdk';
 import { javascriptLiteral } from '../../shared/javascript-literal.ts';
 import type { designRefactorQa } from './design-refactor-qa.ts';
 

@@ -176,7 +176,7 @@ if(arg('--server-worker')) {
       results.screenshots=browser.screenshots();results.pass=true;phase='complete';write('results',results);
     } else if(process.argv.includes('--report-tool-preflight')) {
       phase='native-name-preflight';
-      assert.equal(JSON.parse(fs.readFileSync(`${extension}/package.json`,'utf8')).openchamber.contributes.tools,undefined,'preflight must precede presentation contribution');
+      assert.equal(JSON.parse(fs.readFileSync(`${extension}/package.json`,'utf8')).aiworker.contributes.tools,undefined,'preflight must precede presentation contribution');
       const main=await session('Report row fixture');await browser.selectSession('Report row fixture');
       await prompt(main.id,{name:'agent_progress_report',input:{op:'start',plan:'P-row',oid:'start',rev:0,title:'Synthetic report plan',items:[{id:'a',title:'First task',kind:'task',status:'working'},{id:'b',title:'Second task',kind:'task',status:'pending'}]}});
       const transcript=await client.message.list({sessionID:main.id});

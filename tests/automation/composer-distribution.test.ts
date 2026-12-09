@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {requestedGuestCapabilities} from '@openchamber/sdk';
-import {parseManifestJson} from '@openchamber/sdk/schemas';
+import {requestedGuestCapabilities} from '@aiworker/sdk';
+import {parseManifestJson} from '@aiworker/sdk/schemas';
 
 test('composer contributions use one built background entry without content permissions',()=>{
   const parsed=parseManifestJson(readFileSync(new URL('../../package.json',import.meta.url),'utf8'));
@@ -17,5 +17,5 @@ test('composer contributions use one built background entry without content perm
   ]);
   assert.deepEqual(requestedGuestCapabilities(c).sort(),['marks','opencodePlugin','service','sessions']);
   assert.equal(c.opencodePlugin,'build/companion');
-  assert.equal(parsed.manifest.engines?.openchamber,'>=2.8.2');
+  assert.equal(parsed.manifest.engines?.aiworker,'>=2.8.0');
 });

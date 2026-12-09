@@ -132,7 +132,7 @@ try {
       check(`${name}-owner-links-only`, header.titles.join('|') === 'PR #95|Issue #12' && header.kinds.join('|') === 'change|issue' && !header.text.includes('Child-only') && header.total === 2 && header.label, header);
       check(`${name}-no-open-on-render`, (await opens()).length === 0, await opens());
       const names = await axNames(surface);
-      check(`${name}-accessible-names`, ['group:Linked in OpenChamber', 'button:Host-linked change: PR #95', 'button:Host-linked issue: Issue #12'].every(n => names.includes(n)), names.filter(n => /Linked|Host-linked/.test(n)));
+      check(`${name}-accessible-names`, ['group:Linked in AiWorker', 'button:Host-linked change: PR #95', 'button:Host-linked issue: Issue #12'].every(n => names.includes(n)), names.filter(n => /Linked|Host-linked/.test(n)));
       check(`${name}-with-links-no-overflow`, await noOverflow(surface));
       await settle(surface);
       await capture(`${name}-with-links`, size);
@@ -250,7 +250,7 @@ try {
     const wideMenu = await menu('page');
     check('board-overflow-opens-full-list', wideMenu.open && wideMenu.expanded === 'true' && wideMenu.items.join('|') === titles.join('|') && wideMenu.note === hostNote && wideMenu.inside && wideMenu.active === 0, wideMenu);
     check('board-overflow-menu-names', (await c.send('Accessibility.getFullAXTree', { frameId: (await c.send('Page.getFrameTree')).frameTree.childFrames.find((f: any) => f.frame.url.includes('/ui/page/')).frame.id })).nodes
-      .some((n: any) => n.role?.value === 'menu' && n.name?.value === 'Linked in OpenChamber'));
+      .some((n: any) => n.role?.value === 'menu' && n.name?.value === 'Linked in AiWorker'));
     await capture('board-many-links-menu', 1280, 520);
     await key('End'); await key('Enter');
     await wait('page', `!(${menuOpen}) && d.activeElement===d.querySelector(${js(more)})`);
@@ -286,7 +286,7 @@ try {
     check('rail-320-one-row', narrow.oneRow && narrow.inside && narrow.docFits, narrow);
     check('rail-320-overflow-looks-like-a-chip-with-44px-hit', chipSized(narrow, true), narrow);
     check('rail-320-overflow-count', narrow.visible === 0 ? narrow.more === '5+ linked' && !narrow.label : narrow.more === `${narrow.total - narrow.visible}+ more`, narrow);
-    check('rail-320-group-keeps-name', (await axNames('panel')).includes('group:Linked in OpenChamber'));
+    check('rail-320-group-keeps-name', (await axNames('panel')).includes('group:Linked in AiWorker'));
     await capture('rail-320-long-title', 320, 520);
     const beforeRail = (await opens()).length;
     await click('panel', more);
@@ -351,7 +351,7 @@ try {
     // Localized label, names and refusal feedback.
     await viewport(1280, 844, false);
     await evaluate(`qa.show('page',1280);true`);
-    for (const [locale, label, name, failed] of [['ru', 'Связано в OpenChamber', 'Изменение, связанное в хосте: PR #95', 'Не удалось открыть ссылку.'], ['zh-CN', 'OpenChamber 中的关联', '宿主关联的变更: PR #95', '无法打开此链接。']] as const) {
+    for (const [locale, label, name, failed] of [['ru', 'Связано в AiWorker', 'Изменение, связанное в хосте: PR #95', 'Не удалось открыть ссылку.'], ['zh-CN', 'AiWorker 中的关联', '宿主关联的变更: PR #95', '无法打开此链接。']] as const) {
       await evaluate(`qa.ready('page',{locale:${js(locale)}});true`);
       await wait('page', `d.documentElement.lang===${js(locale)} && ${chipCount(2)}`);
       const names = await axNames('page');

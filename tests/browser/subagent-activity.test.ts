@@ -2,7 +2,7 @@
 // run fixture (not native-host proof; rendered behaviour is subagent-activity-qa.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { HostClient } from '@openchamber/sdk';
+import type { HostClient } from '@aiworker/sdk';
 import { EMPTY_LIVE, LiveWorkspace, type LiveSession, type LiveSnapshot } from '../../ui/shared/live.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

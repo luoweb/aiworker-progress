@@ -164,7 +164,7 @@ if(process.argv[2]!=='--worker'){
   await serviceSmoke(normal.copy,futureVersion);
   console.log(JSON.stringify({brokenAdvertisedVersion:brokenVersion,preMainGateRejected:true,hostUpdateRejected:true,previousInstalledBytesPreserved:true}));
   git(['restore','--source',ready,'--','build/service/main.js']);
-  const malformed=JSON.parse(readFileSync(`${work}/package.json`,'utf8'));malformed.openchamber.contributes.panel.id='foreign-extension';writeFileSync(`${work}/package.json`,JSON.stringify(malformed));commit('Foreign identity fixture');publishRefs('main');
+  const malformed=JSON.parse(readFileSync(`${work}/package.json`,'utf8'));malformed.aiworker.contributes.panel.id='foreign-extension';writeFileSync(`${work}/package.json`,JSON.stringify(malformed));commit('Foreign identity fixture');publishRefs('main');
   assert.equal((await updateGuest({guest:await guest(normal),origin:normal.origin,persistPath:normal.persist,...gitOptions})).ok,false);
   assert.equal(JSON.parse(readFileSync(`${normal.copy}/package.json`,'utf8')).version,futureVersion);
   writeFileSync(`${work}/package.json`,'{invalid JSON');commit('Malformed fixture manifest');publishRefs('main');

@@ -18,8 +18,8 @@
 // - panel/status: a separate "Since you last looked" visit over the scoped plans
 // - board search only (spec.freshness/retire): while results are shown, the same poll revalidates
 //   them with one bounded freshness read instead of the list read; every cache reset retires them
-import { connectHost, type HostClient, type HostReadyContext, type SessionSnapshot } from '@openchamber/sdk';
-import { applyHostReady } from '@openchamber/sdk/ui';
+import { connectHost, type HostClient, type HostReadyContext, type SessionSnapshot } from '@aiworker/sdk';
+import { applyHostReady } from '@aiworker/sdk/ui';
 import type { CleanupAction, SetupAction } from './adapter.ts';
 import { cleanupClosed, cleanupEligible, cleanupMatches, cleanupTarget, initialCleanup, runTidy, tidyConfirmation, selectionConfirmation, selectionTargets, type SelectionRequest, type CleanupPlan, type CleanupScan, type CleanupState, type CleanupTarget } from './cleanup.ts';
 import { beginInfoPaint, commitInfoPaint, el, refreshLabels, retireReadingUi, type Env } from './components.ts';

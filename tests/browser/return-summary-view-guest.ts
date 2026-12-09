@@ -3,7 +3,7 @@
 // 390 px rail column and a 190 px Work Status card, in three languages. It is not the panel or
 // Work Status wiring: the stand-in panel below only models the owner's view transitions so focus,
 // Escape and Retry can be exercised with real input.
-import { applyHostReady } from '@openchamber/sdk/ui';
+import { applyHostReady } from '@aiworker/sdk/ui';
 import type { Handoff } from '../../ui/shared/app.ts';
 import type { InterfaceLanguage } from '../../ui/shared/i18n.ts';
 import type { ReturnSummaryActivation, ReturnSummaryPanel, ReturnSummaryView } from '../../ui/shared/return-summary-contract.ts';

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as labels from '../../ui/shared/model.ts';
 import { sessionLabel } from '../../ui/shared/live.ts';
 import { searchFilterOptions } from '../../ui/shared/scope.ts';
-import type { GuestRequest } from '@openchamber/sdk';
+import type { GuestRequest } from '@aiworker/sdk';
 import { countItems } from '../../shared/progress.ts';
 import { parseHealth, parsePlanPage, parsePlansPage, parseSetup, parseTiming, setupBody } from '../../ui/shared/adapter.ts';
 import { elapsedText, relativeAge } from '../../ui/shared/format.ts';

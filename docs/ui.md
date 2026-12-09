@@ -35,7 +35,7 @@ The rail and fullscreen page have a **Language / Язык / 语言** selector in
 lower service area, alongside Setup and Details when those sections are present. It
 remains available without a selected session or plan, during loading, before
 setup, and after a failed progress read. Work Status uses the same preference
-without a separate selector or host-header control. The options are OpenChamber
+without a separate selector or host-header control. The options are AiWorker
 language, **English**, **Русский**, and **简体中文**; there are no flags.
 
 The default is automatic: a valid Russian host locale, including `ru-RU`, uses
@@ -49,6 +49,14 @@ durations, counts and plural forms. The guest document's `lang` follows the show
 interface. Product names, host-owned chrome and host clipboard/toast buttons keep
 their own language. User-authored titles, session names, blocker details, search
 queries, paths and document contents are not translated or written back.
+
+AiWorker web passes its current locale to each guest through
+`HostReadyContext.locale`; the extension uses it only for extension-owned text.
+Its host menu, rail and page entries are built from static manifest strings, and
+the SDK has no guest API to translate or replace them at runtime. The page menu
+title is therefore the single Chinese string **智能体进度** under every host locale;
+the fullscreen page heading and other extension-owned text still follow the
+selected catalog.
 
 One SDK **device** preference, `interface-language.v1`, stores only
 `{v: 1, preference: 'auto' | 'en' | 'ru' | 'zh-CN'}`. The host partitions it by browser
@@ -244,7 +252,7 @@ Three visible guest frames read production contract v2 (`shared/progress.ts`,
 explicit finished-plan cleanup actions; Work Status remains read-only. Full-page History
 alone adds a "Since you last reviewed" change digest (see Change digests); the board alone
 adds plan/task search (see Board search).
-- Built from `@openchamber/sdk/ui` and host theme tokens; TypeScript source, classic IIFE bundles.
+- Built from `@aiworker/sdk/ui` and host theme tokens; TypeScript source, classic IIFE bundles.
 - This file is the authority for the UI surfaces' structure and behaviour; the wire contract lives in `docs/contracts.md` and `shared/progress.ts`.
 
 ## Build and checks

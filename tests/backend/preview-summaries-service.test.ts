@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
-import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@aiworker/sdk';
 import { createProgressServer } from '../../service/server.ts';
 import { readDetail, type DetailResult, type ServiceHost } from '../../ui/shared/source.ts';
 import { formatHandoff, formatSummaryOnly } from '../../ui/shared/summary.ts';

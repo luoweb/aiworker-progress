@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { GUEST_TONES, SERVICE_MARK_TEXT_MAX } from '@openchamber/sdk';
+import { GUEST_TONES, SERVICE_MARK_TEXT_MAX } from '@aiworker/sdk';
 import { SESSION_PLAN_MARK_GLYPHS, sessionPlanMarkPayload, type SessionPlanMarkLanguage } from '../../service/session-plan-mark-design.ts';
 import { SESSION_PLAN_MARK_STATES } from '../../service/session-plan-marks-contract.ts';
 

@@ -26,9 +26,9 @@ test('Russian map attribution preserves unavailable versus unassigned', () => {
 
 test('map proof: revision, delegation, latest child, scope and roster independence', async t => {
   const f = searchFixture(false); seedMapFixture(f); const fixture = seedMapAttribution(f);
-  const server = createProgressServer(f.store, 'fixture-only'); server.listen(0, 'localhost'); await once(server, 'listening');
+  const server = createProgressServer(f.store, 'fixture-only'); server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const host: ServiceHost = { serviceRequest: async q => {
-    const r = await fetch(`http://localhost:${(server.address() as { port: number }).port}${q.path}?${new URLSearchParams(q.query)}`, { headers: { authorization: 'Bearer fixture-only' } });
+    const r = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}${q.path}?${new URLSearchParams(q.query)}`, { headers: { authorization: 'Bearer fixture-only' } });
     return { status: r.status, body: await r.text() };
   } };
   try {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import type { GuestRequest } from '@openchamber/sdk';
+import type { GuestRequest } from '@aiworker/sdk';
 import { createProgressServer } from '../../service/server.ts';
 import { readDetail } from '../../ui/shared/source.ts';
 import { productionFixture } from '../fixtures/production.ts';

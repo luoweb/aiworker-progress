@@ -18,7 +18,7 @@ const candidates = [process.env.CHROMIUM_PATH ?? '', ...(existsSync(cache) ? rea
 const executable = candidates.find(p => p && existsSync(p));
 if (!executable) throw Error('No installed Chromium; this test never downloads a browser.');
 const work = mkdtempSync(join(tmpdir(), 'return-summary-view-qa-'));
-execFileSync('bun', ['node_modules/@openchamber/sdk/scripts/bundle-guest.ts', 'tests/browser/return-summary-view-guest.ts', join(work, 'main.js')], { stdio: 'pipe' });
+execFileSync('bun', ['node_modules/@aiworker/sdk/scripts/bundle-guest.ts', 'tests/browser/return-summary-view-guest.ts', join(work, 'main.js')], { stdio: 'pipe' });
 const bundle = readFileSync(join(work, 'main.js'));
 const server = createServer((req, res) => {
   if (req.url?.startsWith('/main.js')) { res.setHeader('content-type', 'text/javascript'); res.end(bundle); return; }

@@ -38,7 +38,7 @@ for(const [kind,artifact] of [['folder',process.argv[2]],['zip',`${process.argv[
   const manifest=JSON.parse(readFileSync(path.join(installed,'package.json'),'utf8'));
   verifyCompanionEntry(installed);
   assert.equal(result.guest.version,manifest.version);
-  const entries=[manifest.openchamber.contributes.panel.entry,manifest.openchamber.contributes.page.entry,manifest.openchamber.contributes.statusSection.entry,manifest.openchamber.contributes.background.entry,'background/main.js',manifest.openchamber.contributes.service.entry];
+  const entries=[manifest.aiworker.contributes.panel.entry,manifest.aiworker.contributes.page.entry,manifest.aiworker.contributes.statusSection.entry,manifest.aiworker.contributes.background.entry,'background/main.js',manifest.aiworker.contributes.service.entry];
   for(const entry of entries)assert.equal(existsSync(path.join(installed,entry)),true,entry);
   console.log(JSON.stringify({actualHostInstaller:kind,hostVersion:openchamberVersion,accepted:true,version:manifest.version,entries}));
 }

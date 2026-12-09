@@ -143,7 +143,7 @@ export async function managedBrowser(options:{chromium:string;root:string;artifa
     };
     const openBoard=async(expectedState='[data-testid=empty-state],[data-testid=plan-list-heading],[data-testid=plan-title]')=>{
       if(await guestContext('panel'))await click(`[...document.querySelectorAll('button[aria-label="Close panel"]')].findLast(e=>e.checkVisibility())`);
-      if(!await guestContext('page'))await click(`[...document.querySelectorAll('button')].find(e=>e.checkVisibility()&&e.textContent.trim()==='Agent progress')`);
+      if(!await guestContext('page'))await click(`[...document.querySelectorAll('button')].find(e=>e.checkVisibility()&&e.textContent.trim().includes('智能体进度'))`);
       await wait(()=>guestContext('page'),Boolean,'visible board');
       await wait(()=>guest('page',`!document.querySelector("[data-testid=state-loading],[data-testid=detail-loading]")&&!!document.querySelector(${literal(expectedState)})?.checkVisibility()`),Boolean,'board initial read settled');
     };

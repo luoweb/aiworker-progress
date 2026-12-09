@@ -149,8 +149,9 @@ export async function nativeProductionViews(root: string, env: Record<string, st
     panel = await guestFrame('panel');
     assertRoster(await readyRosterSnapshot(host.controls, panel, ids), 'rail after A→B→draft→A', 6);
     evidence.stage = 'page-screenshot';
-    await actions.click(`[...document.querySelectorAll('button[aria-label="Close panel"]')].filter(n=>n.checkVisibility()).slice(-1)`, 'native page open');
-    await actions.click(`[...document.querySelectorAll('button')].filter(n=>n.checkVisibility() && n.textContent.trim()==='Activity probe')`, 'native page open');
+    // AiWorker 2.7 places extension pages in the sidebar's More menu.
+    await actions.click(`[...document.querySelectorAll('button[aria-label="More"]')]`, 'native page open');
+    await actions.click(`[...document.querySelectorAll('[role="menuitem"]')].filter(n=>n.textContent.trim()==='Activity probe')`, 'native page open');
     const page = await guestFrame('page');
     assert.ok(await wait(() => evaluate(`Boolean(document.querySelector('[data-testid="plan-row-plan-alpha"]'))`, page)), 'native page plan');
     await evaluate(`document.querySelector('[data-testid="plan-row-plan-alpha"]').click()`, page);

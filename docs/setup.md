@@ -2,29 +2,30 @@
 
 ## Install, review, confirm
 
-Use **OpenChamber 2.8.2 or later**. Older hosts refuse this distribution; use an
-earlier Agent Progress release supported by your host if you cannot update
-OpenChamber. Install Agent Progress through **Settings →
-Extensions**, using the repository Git URL or a release ZIP. No consumer build,
-dependency installation or permanent global plugin is needed. Git installs execute
+Use **AiWorker 2.8.0 or later**. Install Agent Progress through **Settings →
+Extensions**, from the adapted folder or an adapted release ZIP. No consumer build,
+dependency installation or permanent global plugin is needed. Folder installs use
 the committed JavaScript. The extension contributes `build/companion`, including
 the existing report tool, inline skill and native guidance.
 
-Approval includes **Add a plugin to OpenCode** and **Allow and enable**. Plugin
-code runs inside OpenCode with the account's full access, like the extension's
-service. Declining approval or a host policy refusal is not bypassed. Installation
-approval alone does not authorize selecting existing progress data.
+Approval requests **sessions**, **service** and **opencodePlugin**. Plugin code
+runs inside OpenCode with the account's access, like the extension's service.
+Declining approval or a host policy refusal is not bypassed. Installation approval
+alone does not authorize selecting existing progress data.
 
-Open **Agent progress → Setup**. Leave **Progress folder** empty to use the
+Open **智能体进度 → Setup**. Leave **Progress folder** empty to use the
 recommended private folder shown below the field (`openchamber-progress` inside
 the OpenCode data folder). To choose your own, enter the full (absolute) path to a
 private folder in your account. Review the resolved config/data scope and exact store.
 Explicit acknowledgement and confirmation are required. Config/data roots must
 already exist, be canonical, belong to the current account and pass platform
 checks. They are not inferred from a project, PID, browser or account label.
-Unsupported `OPENCODE_DB` or `OPENCODE_CONFIG_DIR` scope overrides are refused.
-The service's scope observation is not proof of the runtime's effective scope;
-the companion independently validates it.
+Unsupported `OPENCODE_DB` overrides are always refused. So is
+`OPENCODE_CONFIG_DIR` outside AiWorker; AiWorker injects it into OpenCode as a
+host-owned marker, so with `AIWORKER_DATA_DIR` present it is ignored and both
+processes derive the same private guest data root described above. The service's
+scope observation is not proof of the runtime's effective scope; the companion
+independently validates it.
 
 The private store is a directory, not a SQLite filename or the OpenCode data
 directory itself. A custom store remains an explicit choice; existing unrelated
@@ -33,13 +34,16 @@ source is reused only when unambiguous. Corrupt, future-schema, foreign or unsaf
 state is refused without reset, permission repair, takeover or deletion.
 
 The sole managed descriptor is
-`<OpenCode data root>/agent-progress-managed/progress-binding.json`, beside a fixed
+`<service data root>/agent-progress-managed/progress-binding.json`, beside a fixed
 product ownership marker. Both processes derive the data root from absolute,
 canonical `XDG_DATA_HOME` plus `opencode`, or HOME/homedir plus
-`.local/share/opencode` **only when XDG data is absent**. An invalid explicit XDG
-value is an error, not permission to fall back. `XDG_STATE_HOME`,
-`AGENT_PROGRESS_BINDING`, package siblings and project folders are not production
-managed discovery selectors. No root scanning or automatic legacy adoption occurs.
+`.local/share/opencode` **only when XDG data is absent**. AiWorker's host passes a
+canonical private `AIWORKER_SERVICE_DATA_DIR` to the service instead of an XDG
+override; when that variable is present and `XDG_DATA_HOME` is absent, it is the
+data root. An invalid explicit XDG value is an error, not permission to fall back.
+`XDG_STATE_HOME`, `AGENT_PROGRESS_BINDING`, package siblings and project folders
+are not production managed discovery selectors. No root scanning or automatic
+legacy adoption occurs.
 
 Opening Setup, inspecting status or loading an unconfigured companion creates no
 binding directory, marker, descriptor or store. Confirmed configuration creates

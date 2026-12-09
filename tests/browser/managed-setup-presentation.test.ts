@@ -25,7 +25,7 @@ function render(progress?:ManagedFreshStepProgress,locale='en',diagnostics:strin
   const js=ts.transpileModule(readFileSync(new URL('../../ui/shared/setup.ts',import.meta.url),'utf8'),
     {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   runInNewContext(js,{exports,document:{visibilityState:'visible'},require:(name:string)=>{
-    if(name==='@openchamber/sdk/ui')return {mountBanner:(node:any,o:any)=>node.append(el('p','',o.title),el('p','',o.body)),
+    if(name==='@aiworker/sdk/ui')return {mountBanner:(node:any,o:any)=>node.append(el('p','',o.title),el('p','',o.body)),
       mountTextField:(node:any,o:any)=>{field=o;node.append(el('label','',o.label),el('p','',o.helper));}};
     if(name==='./components.ts')return {el,testid,button:(parent:any,id:string,label:string,click:()=>void)=>parent.append(Object.assign(testid(el('button','',label),id),{click}))};
     if(name==='./i18n.ts')return {resolveLanguage};

@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@aiworker/sdk';
 import { readDetail, readDocument, type ServiceHost } from '../../ui/shared/source.ts';
 import { loadReportTool, type SessionRecord } from './real-tool.ts';
 import { readBinding } from '../../shared/binding.ts';

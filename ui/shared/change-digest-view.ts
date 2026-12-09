@@ -2,7 +2,7 @@ import type { HistoryMapLink } from './history-map-reading.ts';
 // "Since you last reviewed" section above Revisions in full-page History (docs/ui.md). Text only;
 // recorded titles land through textContent. All async state and action authority stay in
 // change-digest.ts; this file only paints one DigestPanel. No animation, no auto-scroll.
-import { mountButton, mountSpinner } from '@openchamber/sdk/ui';
+import { mountButton, mountSpinner } from '@aiworker/sdk/ui';
 import type { DigestPanel } from './change-digest.ts';
 import { digestStatusText, reviewCopy } from './change-digest.ts';
 import { age, el, failureCopy, glyph, testid, type Env } from './components.ts';
@@ -194,7 +194,7 @@ function unavailableText(panel: DigestPanel, language: InterfaceLanguage): { tex
   if (language === 'ru') {
     switch (u.reason) {
       case 'service': return { text: 'Сервис прогресса не поддерживает сравнение ревизий. Обновите расширение и companion, чтобы видеть изменения с последнего просмотра.', retry: false };
-      case 'checkpoint': return { text: u.checkpoint === 'unsupported' ? 'Эта версия OpenChamber не может сохранить точку просмотра на устройстве, поэтому изменения с последнего просмотра недоступны. Ревизии ниже остаются доступны.' : `${reviewCopy(u.checkpoint, language)} Изменения с последнего просмотра сейчас недоступны; ничего не изменено.`, retry: u.checkpoint !== 'unsupported' };
+      case 'checkpoint': return { text: u.checkpoint === 'unsupported' ? 'Эта версия AiWorker не может сохранить точку просмотра на устройстве, поэтому изменения с последнего просмотра недоступны. Ревизии ниже остаются доступны.' : `${reviewCopy(u.checkpoint, language)} Изменения с последнего просмотра сейчас недоступны; ничего не изменено.`, retry: u.checkpoint !== 'unsupported' };
       case 'ahead': return { text: `Сохранённая точка просмотра (ревизия ${u.saved}) новее последней ревизии плана (${u.latest}) и не может использоваться. Ничего не изменено.`, retry: true };
       case 'missing': return { text: 'Этот план больше недоступен: просматривать нечего.', retry: false };
       case 'conflict': return { text: 'План изменился во время загрузки изменений. Обновите их для повторной попытки.', retry: true };
@@ -204,7 +204,7 @@ function unavailableText(panel: DigestPanel, language: InterfaceLanguage): { tex
   if (language === 'zh-CN') {
     switch (u.reason) {
       case 'service': return { text: '此进度服务无法比较修订。请更新扩展及其 companion 以查看上次审阅以来的变更。', retry: false };
-      case 'checkpoint': return { text: u.checkpoint === 'unsupported' ? '此 OpenChamber 版本无法在此设备记住审阅点，因此无法显示上次审阅以来的变更。下方修订仍可用。' : `${reviewCopy(u.checkpoint, language)}目前无法显示上次审阅以来的变更；没有更改任何内容。`, retry: u.checkpoint !== 'unsupported' };
+      case 'checkpoint': return { text: u.checkpoint === 'unsupported' ? '此 AiWorker 版本无法在此设备记住审阅点，因此无法显示上次审阅以来的变更。下方修订仍可用。' : `${reviewCopy(u.checkpoint, language)}目前无法显示上次审阅以来的变更；没有更改任何内容。`, retry: u.checkpoint !== 'unsupported' };
       case 'ahead': return { text: `保存的审阅点（修订 ${u.saved}）比计划最新修订（${u.latest}）更新，因此无法使用。没有更改任何内容。`, retry: true };
       case 'missing': return { text: '此计划已不可用，无内容可审阅。', retry: false };
       case 'conflict': return { text: '摘要加载期间计划已改变。请刷新摘要重试。', retry: true };
@@ -214,7 +214,7 @@ function unavailableText(panel: DigestPanel, language: InterfaceLanguage): { tex
   switch (u.reason) {
     case 'service': return { text: 'This progress service can’t compare revisions. Update the extension and its companion to see changes since your last review.', retry: false };
     case 'checkpoint': return u.checkpoint === 'unsupported'
-      ? { text: 'This OpenChamber version can’t remember a review point on this device, so changes since your last review can’t be shown. Revisions below stay available.', retry: false }
+      ? { text: 'This AiWorker version can’t remember a review point on this device, so changes since your last review can’t be shown. Revisions below stay available.', retry: false }
       : { text: `${reviewCopy(u.checkpoint)} Changes since your last review can’t be shown right now; nothing was changed.`, retry: true };
     case 'ahead': return { text: `The saved review point (revision ${u.saved}) is newer than this plan’s latest revision (${u.latest}), so it can’t be used. Nothing was changed.`, retry: true };
     case 'missing': return { text: 'This plan is no longer available, so there is nothing to review.', retry: false };

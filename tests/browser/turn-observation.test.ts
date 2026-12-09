@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
-import type { GuestRequest } from '@openchamber/sdk';
+import type { GuestRequest } from '@aiworker/sdk';
 import { parsePlanPage, parsePlansPage, parseSearchState } from '../../ui/shared/adapter.ts';
 import { parseTurnObservation, sameTurnObservation, turnObservationFor, turnObservationText, type TurnObservationPin } from '../../ui/shared/turn-observation.ts';
 import { SearchController, type SearchCriteria } from '../../ui/shared/search.ts';

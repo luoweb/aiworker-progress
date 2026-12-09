@@ -1879,8 +1879,11 @@ the current file remains unverified. Age alone does not establish a mismatch.
   A retained capture may still have body text when the latest read failed.
 - directory/projectId are last reported metadata, not live SDK project labels.
 - Production panel ID intentionally STAYS `agent-progress-probe`; no change to
-  ui/shared/config.ts is needed. Manifest titles are Agent progress. Companion
-  plugin/skill ID is agent-progress; those IDs are independent of the panel ID.
+  ui/shared/config.ts is needed. The panel and status-section manifest titles stay
+  `Agent progress`; the static page-menu title is the single Chinese string
+  `智能体进度`, because AiWorker web neither translates host menu labels nor offers
+  a runtime guest API to change them. Companion plugin/skill ID
+  is agent-progress; those IDs are independent of the panel ID.
 
 ## Frozen setup/control routes
 
@@ -1934,8 +1937,14 @@ Both consumers use `managedBindingFile` / `readManagedBinding` in
 **only when XDG data is absent**, determines that root. Explicit invalid XDG is
 an error. Config roots use the corresponding XDG config/HOME rule. State roots,
 `AGENT_PROGRESS_BINDING`, package siblings, project folders and legacy selectors
-never select managed authority. `OPENCODE_DB` and `OPENCODE_CONFIG_DIR` are
-unsupported effective scopes; no search, fallback, automatic adoption or repair.
+never select managed authority. `OPENCODE_DB` is always an unsupported effective
+scope. So is `OPENCODE_CONFIG_DIR`, except in an AiWorker host: when
+`AIWORKER_DATA_DIR` is present, AiWorker's injected `OPENCODE_CONFIG_DIR` is a
+host-owned marker and is ignored, and the data root is the canonical private
+guest directory (`<AIWORKER_SERVICE_DATA_DIR>` in the service, otherwise
+`<AIWORKER_DATA_DIR>/guest-data/<manifest panel id>` in its OpenCode companion).
+An explicit `XDG_DATA_HOME` still wins in both processes. No search, fallback,
+automatic adoption or repair occurs.
 The owned 0700 product directory and exact 0600 `.ownership.json` marker, private
 descriptor, canonical non-symlink roots, owner (POSIX), Windows object checks,
 `readBinding`, Store schema and `verifyStore` all remain required.

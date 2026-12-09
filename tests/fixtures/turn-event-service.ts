@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { SESSION_EVENTS_PATH, SESSION_EVENTS_WIRE_VERSION } from '@openchamber/sdk';
+import { SESSION_EVENTS_PATH, SESSION_EVENTS_WIRE_VERSION } from '@aiworker/sdk';
 import { createProgressServer } from '../../service/server.ts';
 import type { OnTurnEvent } from '../../service/turn-event-ingress.ts';
 import type { TurnObservations } from '../../service/turn-observations.ts';

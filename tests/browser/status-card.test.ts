@@ -53,7 +53,7 @@ function harness() {
   }).outputText;
   runInNewContext(js, { exports: {}, require(name: string) {
     if (name.endsWith('/app.ts')) return { RECENT_SCOPES: 8, startView: (s: any) => { spec = s; } };
-    if (name === '@openchamber/sdk/ui') return { mountSelect: (n: Node, o: unknown) => { options = o; n.append(el('button', 'oc-sdk-trigger')); } };
+    if (name === '@aiworker/sdk/ui') return { mountSelect: (n: Node, o: unknown) => { options = o; n.append(el('button', 'oc-sdk-trigger')); } };
     if (name.endsWith('/components.ts')) return {
       el, testid, allDone() {},
       planStatusWord: (status: planStatus.PlanStatus, locale: i18n.InterfaceLanguage, cls: string) => { const n = testid(el('span', cls, planStatus.planStatusLabel(status, locale)), 'state-word'); n.dataset.status = status; return n; },

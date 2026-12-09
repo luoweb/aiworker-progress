@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { SESSION_EVENTS_PATH } from '@openchamber/sdk';
+import { SESSION_EVENTS_PATH } from '@aiworker/sdk';
 import { hostPackageVersion } from '../../scripts/host-package-version.ts';
 import { LIMITS } from '../../shared/progress.ts';
 import type { TurnEventMetadata } from '../../service/turn-event-ingress.ts';
@@ -80,8 +80,8 @@ test('OpenChamber 2.8.2 parses and dispatches the subscription only after scope 
   const resolve = createRequire(moduleFile).resolve;
   const sibling = (name: string) => pathToFileURL(path.join(path.dirname(moduleFile), name)).href;
   const [sdk, schemas, grant, events] = await Promise.all([
-    import(pathToFileURL(resolve('@openchamber/sdk')).href),
-    import(pathToFileURL(resolve('@openchamber/sdk/schemas')).href),
+    import(pathToFileURL(resolve('@aiworker/sdk')).href),
+    import(pathToFileURL(resolve('@aiworker/sdk/schemas')).href),
     import(sibling('grant-scope.js')),
     import(sibling('session-events.js')),
   ]);
@@ -89,7 +89,7 @@ test('OpenChamber 2.8.2 parses and dispatches the subscription only after scope 
   // The extracted host catalog uses this same host-resolved SDK parser.
   const rawPackage = readFileSync(new URL('../../package.json', import.meta.url), 'utf8');
   const previousPackage = JSON.parse(rawPackage);
-  delete previousPackage.openchamber.contributes.sessionEvents;
+  delete previousPackage.aiworker.contributes.sessionEvents;
   const previous = schemas.parseManifestJson(JSON.stringify(previousPackage));
   const candidate = schemas.parseManifestJson(rawPackage);
   assert.equal(previous.ok, true);

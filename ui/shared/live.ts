@@ -1,6 +1,6 @@
 // Live SDK enrichment: current labels, location and activity for recorded plans.
 // SDK lists are incomplete in-memory coverage, so every lookup says whether it is covered.
-import type { HostClient } from '@openchamber/sdk';
+import type { HostClient } from '@aiworker/sdk';
 import { directoryWithin } from './model.ts';
 import { directoryKey } from './path.ts';
 import type { InterfaceLanguage } from './i18n.ts';

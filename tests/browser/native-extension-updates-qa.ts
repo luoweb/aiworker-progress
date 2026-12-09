@@ -70,7 +70,7 @@ export async function nativeUpdatesBrowser(options:Parameters<typeof managedBrow
   const routeRequests=()=>events.filter(e=>e.method==='Network.requestWillBeSent'&&(e.params.request.url.includes('/v1/extension-update')||(e.params.request.postData??'').includes('/v1/extension-update'))).length;
   const stateShot=async(name:string,selector:string)=>{
     const start=events.length;await send('Page.reload');await wait(async()=>events.slice(start).some(e=>e.method==='Page.loadEventFired'),Boolean,'fresh page loaded');
-    if(!await guestContext('page'))await click(`[...document.querySelectorAll('button')].find(e=>e.checkVisibility()&&e.textContent.trim()==='Agent progress')`);
+    if(!await guestContext('page'))await click(`[...document.querySelectorAll('button')].find(e=>e.checkVisibility()&&e.textContent.trim().includes('智能体进度'))`);
     await wait(()=>browser.guest('page',`!!document.querySelector(${literal(selector)})`),Boolean,'visible requested failure state');await browser.shot(name);
   };
   return {...browser,settings,close,check,available,update,defer,approve,language,russianViews,contexts,routeRequests,openRail,openBoard,stateShot,

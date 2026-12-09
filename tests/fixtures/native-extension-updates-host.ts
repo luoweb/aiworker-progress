@@ -94,7 +94,7 @@ if(arg('--fallback-server')) {
     const initial=commit('Synthetic baseline');git(['tag',`v${baseline}`]);git(['branch','dev']);git(['init','--bare','--initial-branch=main',bare],root);git(['remote','add','origin',`file://${bare}`]);publishRefs('main','dev',`v${baseline}`);
     process.env.OPENCHAMBER_GIT_BINARY=wrapper;
     const buildVersion=(version:string,added=false)=>{
-      const m=JSON.parse(fs.readFileSync(`${work}/package.json`,'utf8'));m.version=version;if(added)m.openchamber.contributes.capabilities=['sessions','model'];fs.writeFileSync(`${work}/package.json`,JSON.stringify(m,null,2)+'\n');
+      const m=JSON.parse(fs.readFileSync(`${work}/package.json`,'utf8'));m.version=version;if(added)m.aiworker.contributes.capabilities=['sessions','model'];fs.writeFileSync(`${work}/package.json`,JSON.stringify(m,null,2)+'\n');
       const release=`${work}/shared/release.ts`;fs.writeFileSync(release,fs.readFileSync(release,'utf8').replace(/export const RELEASE = '[^']+'/,`export const RELEASE = '${version}'`));
       fs.symlinkSync(fileURLToPath(new URL('../../node_modules',import.meta.url)),`${work}/node_modules`,'dir');
       try{const built=spawnSync('bun',['scripts/build.ts'],{cwd:work,env,encoding:'utf8',timeout:30000});assert.equal(built.status,0,'synthetic version build');}finally{fs.rmSync(`${work}/node_modules`);}
@@ -140,7 +140,7 @@ if(arg('--fallback-server')) {
     // capabilities or plugin. They are fixture-only, not product manifest edits.
     for(const kind of ['folder','zip']){
       const dir=`${root}/native-${kind}`,guestId=`native-${kind}-fixture`;fs.mkdirSync(dir);
-      fs.writeFileSync(`${dir}/package.json`,JSON.stringify({name:guestId,version:'1.0.0',openchamber:{apiVersion:1,contributes:{panel:{id:guestId,name:`Native ${kind} fixture`,entry:'index.html',icon:'checkbox-circle'}}}}));fs.writeFileSync(`${dir}/index.html`,'<!doctype html><html><body>Synthetic non-Git fixture</body></html>');
+      fs.writeFileSync(`${dir}/package.json`,JSON.stringify({name:guestId,version:'1.0.0',aiworker:{apiVersion:1,contributes:{panel:{id:guestId,name:`Native ${kind} fixture`,entry:'index.html',icon:'checkbox-circle'}}}}));fs.writeFileSync(`${dir}/index.html`,'<!doctype html><html><body>Synthetic non-Git fixture</body></html>');
       let installPath=dir;if(kind==='zip'){installPath=`${root}/native-fixture.zip`;const zipped=spawnSync('/usr/bin/zip',['-qr',installPath,'.'],{cwd:dir,env,timeout:10000});assert.equal(zipped.status,0);}
       await api('POST','/api/guests',{path:installPath});
     }

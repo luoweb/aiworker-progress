@@ -4,14 +4,14 @@ import { createRequire, findPackageJSON } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { createServiceHost, isGuestApproved, requestedGuestCapabilities, SERVICE_HOST_PATH } from '@openchamber/sdk';
-import { parseManifestJson } from '@openchamber/sdk/schemas';
+import { createServiceHost, isGuestApproved, requestedGuestCapabilities, SERVICE_HOST_PATH } from '@aiworker/sdk';
+import { parseManifestJson } from '@aiworker/sdk/schemas';
 import { compareSessionPlanMarks, SESSION_PLAN_MARK_LIMITS as LIMITS } from '../../service/session-plan-marks-contract.ts';
 import { fixtureMark, MARK_OVER_CAP, MARK_PROBE_PAYLOAD, MARK_SNAPSHOTS, MARK_TIME, MARK_WINNERS } from '../fixtures/session-plan-marks.ts';
 
 function manifestPair(parse: typeof parseManifestJson) {
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-  const contributions = pkg.openchamber.contributes;
+  const contributions = pkg.aiworker.contributes;
   const declared = contributions.marks;
   // Compare with and without the only new contribution; still works once M2 enables it.
   delete contributions.marks;
@@ -63,8 +63,8 @@ test('OpenChamber 2.8.2 host modules enforce grant, target, removal, lifetime an
   const resolve = createRequire(moduleFile).resolve;
   const sibling = (file: string) => pathToFileURL(path.join(path.dirname(moduleFile), file)).href;
   const [sdk, schemas, grant, registry, callbacks] = await Promise.all([
-    import(pathToFileURL(resolve('@openchamber/sdk')).href),
-    import(pathToFileURL(resolve('@openchamber/sdk/schemas')).href),
+    import(pathToFileURL(resolve('@aiworker/sdk')).href),
+    import(pathToFileURL(resolve('@aiworker/sdk/schemas')).href),
     import(sibling('grant-scope.js')),
     import(sibling('marks.js')),
     import(sibling('service-host-api.js')),
@@ -106,7 +106,7 @@ test('OpenChamber 2.8.2 host modules enforce grant, target, removal, lifetime an
     return Response.json(body, { status });
   });
   const client = () => createServiceHost({ env: {
-    OPENCHAMBER_HOST_CALLBACK_URL: 'https://callback.example.invalid',
+    AIWORKER_HOST_CALLBACK_URL: 'https://callback.example.invalid',
     OPENCHAMBER_SERVICE_TOKEN: currentToken,
   } });
   const first = client();

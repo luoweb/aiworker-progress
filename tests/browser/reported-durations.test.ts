@@ -3,7 +3,7 @@
 // behaviour: reported-durations-qa.ts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { GuestRequest, GuestRequestResult } from '@openchamber/sdk';
+import type { GuestRequest, GuestRequestResult } from '@aiworker/sdk';
 import { parseHealth, parseReportedDurations } from '../../ui/shared/adapter.ts';
 import { readDetail } from '../../ui/shared/source.ts';
 import { doneSpanLabel, planSpanLabel } from '../../ui/shared/reported-durations-view.ts';

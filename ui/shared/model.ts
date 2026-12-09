@@ -7,7 +7,7 @@ import type { ChangeDigest, DigestEvents, DigestFacet, DigestFacts, DigestReason
 import { directoryKey } from './path.ts';
 import type { InterfaceLanguage } from './i18n.ts';
 import type { TurnObservationView } from './turn-observation.ts';
-import type { HostReadyContext } from '@openchamber/sdk';
+import type { HostReadyContext } from '@aiworker/sdk';
 
 /** Optional presentation hints only; never source, visibility or permission evidence. */
 export type DeviceView = NonNullable<HostReadyContext['device']>;

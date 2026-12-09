@@ -1,6 +1,6 @@
 import http from 'node:http';
 import path from 'node:path';
-import { MENTIONS_SEARCH_PATH, MENTIONS_RESOLVE_PATH, SESSION_EVENTS_PATH } from '@openchamber/sdk';
+import { MENTIONS_SEARCH_PATH, MENTIONS_RESOLVE_PATH, SESSION_EVENTS_PATH } from '@aiworker/sdk';
 import { mentionBody, searchMentions, resolveMention } from './mentions.ts';
 import { decodeTurnEvent, type OnTurnEvent } from './turn-event-ingress.ts';
 import type { TurnObservations } from './turn-observations.ts';

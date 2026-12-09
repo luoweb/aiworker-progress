@@ -13,7 +13,7 @@ import { createServer, type Server } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { GuestRequest } from '@openchamber/sdk';
+import type { GuestRequest } from '@aiworker/sdk';
 import type { Item, PlanSummary } from '../../shared/progress.ts';
 import { createGuestAssets } from './source-guests.ts';
 import { HEALTH, S, SRC, envelope, planPage, plansPage, summary } from './fixtures.ts';

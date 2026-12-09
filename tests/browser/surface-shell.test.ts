@@ -61,7 +61,7 @@ function fixture(locale = 'en', saved: number | null = null) {
         },
         segmentedBar: () => new Element('div'), warningBadge: () => new Element('span'), icon: () => new Element('span'),
       },
-      '@openchamber/sdk/ui': { mountButton(root: Element, o: any) { const b = new Element('button'); b.textContent = o.label; b.listeners.click = o.onClick; root.append(b); buttons.push(b); } },
+      '@aiworker/sdk/ui': { mountButton(root: Element, o: any) { const b = new Element('button'); b.textContent = o.label; b.listeners.click = o.onClick; root.append(b); buttons.push(b); } },
     } as Record<string, unknown>)[path] ?? {},
   });
   const plan = parsePlansPage(JSON.stringify(plansPage([P1]))).data[0]!;

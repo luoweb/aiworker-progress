@@ -3,7 +3,7 @@ import { closedPlanInsights } from '../shared/closed-plan-insights.ts';
 import { readPlanInsights } from '../shared/source.ts';
 import { taskHistoryReading } from '../shared/task-history-reading.ts';
 import { revisionHistory } from '../shared/revision-history-reading.ts';
-import { mountList, type Tone } from '@openchamber/sdk/ui';
+import { mountList, type Tone } from '@aiworker/sdk/ui';
 import { mountLiveSelect, preserveLiveSelects } from '../shared/live-select.ts';
 import { startView, type ViewContext } from '../shared/app.ts';
 import {
