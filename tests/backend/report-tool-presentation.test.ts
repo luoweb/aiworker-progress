@@ -14,7 +14,7 @@ test('candidate SDK parser retains exact neutral report identity and literal tex
   if(!parsed.ok)throw new Error('candidate manifest rejected');
   assert.deepEqual(candidate.aiworker.contributes.tools,[presentation]);
   assert.deepEqual(parsed.manifest.contributes.tools,[presentation]);
-  assert.deepEqual(parsed.manifest.contributes.panel,{id:'agent-progress-probe',name:'Agent progress',icon:'checkbox-circle',entry:'ui/panel/index.html',mobile:true});
+  assert.deepEqual(parsed.manifest.contributes.panel,{id:'agent-progress-probe',name:'智能体进度',icon:'checkbox-circle',entry:'ui/panel/index.html',mobile:true});
   assert.deepEqual(parsed.manifest.contributes.page,{entry:'ui/page/index.html',title:pageTitle,mobile:true});
   assert.equal(candidate.aiworker.engines.aiworker,'>=2.8.0');
   assert.equal(candidate.dependencies['@aiworker/sdk'],'2.8.1');
@@ -35,8 +35,10 @@ test('distribution projection preserves the complete presentation through the ac
   const parsed=parseManifestJson(JSON.stringify({name,version,license,type:'module',aiworker}));
   assert.equal(parsed.ok,true);
   if(!parsed.ok)throw new Error('distribution manifest rejected');
+  assert.equal(parsed.manifest.engines?.aiworker,'>=2.8.0');
+  assert.equal(parsed.manifest.contributes.opencodePlugin,'build/companion');
   assert.deepEqual(parsed.manifest.contributes.tools,[presentation]);
-  assert.deepEqual(parsed.manifest.contributes.panel,{id:'agent-progress-probe',name:'Agent progress',icon:'checkbox-circle',entry:'ui/panel/index.html',mobile:true});
+  assert.deepEqual(parsed.manifest.contributes.panel,{id:'agent-progress-probe',name:'智能体进度',icon:'checkbox-circle',entry:'ui/panel/index.html',mobile:true});
   assert.deepEqual(parsed.manifest.contributes.page,{entry:'ui/page/index.html',title:pageTitle,mobile:true});
 });
 

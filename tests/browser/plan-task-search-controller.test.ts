@@ -108,7 +108,7 @@ function frame(svc: SearchProxy, surface: 'page' | 'panel' | 'status' = 'page', 
     ...(board ? {
       partsKey: (c: ViewContext<Ui>) => (active(c) ? JSON.stringify([c.ui.search!.key, c.ui.selected]) : null),
       retainParts: (c: ViewContext<Ui>) => (active(c) ? new Set([...recent, ...(c.ui.selected ? [c.ui.selected] : [])]) : null),
-      freshness: (c: ViewContext<Ui>) => (active(c) && search.freshKeys().length ? (service: source.ServiceHost) => search.revalidate(service) : null),
+      freshness: (c: ViewContext<Ui>) => (active(c) && search.freshKeys().length ? (service: source.ServiceHost) => search.revalidate(service, undefined, c.health?.planRelations === 1) : null),
       retire: (reason: 'reset' | 'hidden' | 'dispose') => { if (reason === 'reset') search.retire(); else if (reason === 'hidden') search.hidden(); else search.dispose(); },
     } : {}),
   };
@@ -276,6 +276,36 @@ test('opened hit: detail from the existing loader, revision change re-read once,
     assert.equal(failing.vc.failure?.kind, 'busy');
     assert.ok(failing.search.view()!.page.hits.length > 0, 'results stay, marked by the stale banner');
     failing.stop(); a.stop();
+  });
+});
+
+test('search freshness updates the selected relation facts without an additional detail request', async () => {
+  await withBackend(false, async (b, svc) => {
+    b.f.seedPlan('relation-delivery', 'Relation deliverable', [{ id: 'ship', title: 'Ship', kind: 'task' }]);
+    b.f.seedPlan('relation-api', 'Relation API', [{ id: 'verify', title: 'Verify', kind: 'task', status: 'working' }]);
+    const a = frame(svc);
+    try {
+      await a.loaded(); await a.submit({ q: 'relation' }); await a.open('source-alpha/relation-api');
+      const facts = () => {
+        const selected = a.search.selectedPlan();
+        const detail = selected && a.vc.detail(selected);
+        return detail?.state === 'ready' ? detail.value.relations : undefined;
+      };
+      assert.deepEqual(facts()?.requiredBy, []);
+      const requestCount = svc.count('/v1/plan');
+      b.f.apply('relation-delivery', { op: 'relate', item: 'ship', action: 'set', relation: { kind: 'requires', plan: 'relation-api', item: 'verify', targetRev: 1 } });
+      await a.poll();
+      assert.equal(facts()?.requiredBy[0]?.unlocks,true,'incoming edge appears without a local revision');
+      assert.equal(facts()?.revision,1);
+      assert.equal(svc.count('/v1/plan'),requestCount);
+      await a.open('source-alpha/relation-delivery');
+      const before = svc.count('/v1/plan');
+      b.f.apply('relation-api', { op: 'change', changes: [{ id: 'verify', status: 'done' }] });
+      await a.poll();
+      assert.equal(facts()?.requires[0]?.observed?.status,'done');
+      assert.equal(facts()?.revision,2);
+      assert.equal(svc.count('/v1/plan'),before,'remote change uses only the existing search-state request');
+    } finally { a.stop(); }
   });
 });
 
@@ -552,8 +582,12 @@ test('an open completed preview and its copy callbacks wait for the post-toggle 
 test('remembered scopes cannot restore obsolete capture state or pretend their lists were refreshed', async () => {
   await withBackend(false, async (b, svc) => {
     let failList = false;
-    const a = frame({ ...svc, serviceRequest: (q: GuestRequest) => q.path === '/v1/plans' && failList
-      ? Promise.resolve({ status: 503, body: '{"error":"busy"}' }) : svc.serviceRequest(q) } as SearchProxy);
+    const busyAttempts: (string | undefined)[] = [];
+    const a = frame({ ...svc, serviceRequest: async (q: GuestRequest) => {
+      if (q.path !== '/v1/plans' || !failList) return svc.serviceRequest(q);
+      busyAttempts.push(q.query?.archived);
+      return { status: 503, body: '{"error":"busy"}' };
+    } } as SearchProxy);
     try {
       await a.loaded();
       a.vc.setUi({ archived: true }); await settle(); await a.loaded();
@@ -565,7 +599,11 @@ test('remembered scopes cannot restore obsolete capture state or pretend their l
       failList = true;
       a.vc.setUi({ archived: true, search: null, selected: null }); await settle();
       assert.equal(a.vc.read, null, 'the other scope with obsolete capture state was evicted');
+      await until(() => a.vc.failure?.kind === 'busy', 'archive read exhausted its one busy retry');
+      assert.deepEqual(busyAttempts, ['only', 'only']);
       a.vc.setUi({ archived: false }); await settle();
+      await until(() => a.vc.failure?.kind === 'busy', 'current scope read exhausted its one busy retry');
+      assert.deepEqual(busyAttempts, ['only', 'only', 'exclude', 'exclude']);
       assert.equal(a.vc.failure?.kind, 'busy');
       assert.equal(a.vc.read!.captureEnabled, false, 'the remembered current scope keeps accepted capture state');
       assert.ok(a.vc.lastGoodAt! <= listBeforeToggle, 'capture metadata did not refresh the cached list age');

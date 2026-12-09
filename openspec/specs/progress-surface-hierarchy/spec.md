@@ -23,13 +23,13 @@ The rail and board SHALL show one selected-plan header, whole-plan done/total, a
 
 #### Scenario: Wide board
 - **WHEN** a plan with available summaries is selected
-- **THEN** the header shows its title, one compact metadata line, Copy update as the single primary header action, Handoff note as a secondary action, and plan More
+- **THEN** the header shows its title, one compact metadata line, Copy update and Handoff note as compact secondary actions, and plan More
 - **AND** both summary actions open the existing respective previews; only explicit Copy copies their displayed text
 - **AND** at 820 CSS pixels or wider the board's list is a left column with per-plan attention counts and this header belongs to the detail column
 
 #### Scenario: Plan actions on the rail
 - **WHEN** the rail shows a selectable plan with available summaries
-- **THEN** its plan switcher shares the first line with Settings and plan More; the next line starts with the quiet-plan switch and ends with Copy update and Handoff note as small buttons, which wrap below the switch when the rail is too narrow, and the four segments form one full-width group
+- **THEN** its plan switcher shares the first line with Settings and plan More; the next line starts with the quiet-plan switch and ends with Copy update and Handoff note as labelled secondary actions. The buttons wrap below the switch when the row is too narrow and provide at least 44 × 44 CSS px touch targets on coarse pointers. The four view segments form one full-width group.
 - **AND** the quiet-plan switch is accessible with plan choice, including with a single choice, without adding an entry to either menu
 
 #### Scenario: Explicit choice
@@ -98,7 +98,7 @@ The default UI MUST NOT show the Details disclosure, the reporting-health panel,
 
 ### Requirement: Compact Work Status
 
-Work Status SHALL lead with the featured plan’s state and count, keeping the bar and accessible progress summary. The normal card SHALL fit in at most five rows including the title/picker, optional activity, qualification and Open progress, within the host height cap; read failures keep their recovery lines. It MUST NOT add a row for the word, state chips, focus or current-task lines, sub-agent rows or a more-plans line.
+Work Status SHALL lead with the featured plan's state and count, bar and accessible summary. Keep title/picker, optional activity, qualification and Open progress within five normal rows; only a return summary may add one line. The card SHALL fit the host height cap and retain read-error recovery. Do not add a state-word row, chips, focus/current-task lines, sub-agent rows or a more-plans line.
 
 #### Scenario: Active plan
 - **WHEN** the featured plan is active with two running sub-agents and one Needs you item in the selected session's plans
@@ -123,11 +123,25 @@ Work Status SHALL lead with the featured plan’s state and count, keeping the b
 
 #### Scenario: Narrow and translated
 - **WHEN** the card is 190 CSS pixels wide in English, Russian or Simplified Chinese
-- **THEN** the state and count remain readable without horizontal overflow, numeric fractions stay unbroken, zero-total prose can wrap and content height does not exceed the host's 480 pixel section maximum
+- **THEN** the state, optional summary and count remain readable without horizontal overflow, numeric fractions stay unbroken, zero-total prose can wrap and content height does not exceed the host's 480 pixel section maximum
 
 #### Scenario: Open from the count
 - **WHEN** the user selects the Needs you count or Open progress
 - **THEN** the rail opens with no task payload and no host-session change, and the rail's Needs you shows in its saved state
+
+### Requirement: The rail and Work Status share an automatic plan choice
+
+For the selected session, both surfaces SHALL prefer the most recently reported active plan with explicitly working tasks, with stable plan-key ties, when choosing automatically. If none qualifies, they SHALL use scoped order (owned first, then active/recent). The rail SHALL apply this rule to its visible choices only. A visible manual rail choice SHALL remain saved for that session; it MUST NOT change Work Status's choice, and Work Status's manual choice MUST NOT change the rail's.
+
+#### Scenario: Open or return without a rail pick
+- **WHEN** the rail opens for a session with no valid saved rail choice and shows both an older explicitly working plan and a newer pending plan
+- **THEN** it shows the working plan, as Work Status does in Automatic
+- **AND** reopening or switching back to the session uses the same rule, including when new reports change which eligible plan has the latest work
+
+#### Scenario: Pick another plan in the rail
+- **WHEN** the reader picks a plan in the rail
+- **THEN** the rail remembers the pick when reopened or when returning to that session, while the plan is visible
+- **AND** Work Status keeps its own choice
 
 ### Requirement: Quiet is a factual stored-report age
 
@@ -152,7 +166,7 @@ A remembered filter SHALL exclude quiet plans from rail and board pickers, brows
 
 #### Scenario: Hidden selected plan
 - **WHEN** the selected plan is excluded
-- **THEN** the existing first eligible fallback is shown, or a filter-specific empty state offers Show all plans
+- **THEN** the rail uses the automatic rule among eligible plans and the board uses its existing first eligible fallback, or a filter-specific empty state offers Show all plans if none are eligible
 - **AND** filtering alone does not overwrite the saved rail selection or change lifecycle
 
 #### Scenario: Bounded board search
@@ -543,3 +557,22 @@ The existing service SHALL receive only the three subscribed turn event types wi
 - **WHEN** the host drops a delivery, a verified match cannot be established within the budget, or a retained observation is evicted
 - **THEN** missing evidence is not reconstructed from session activity, a partial count or report age, and there is no unbounded catch-up or event log
 - **AND** duplicate deliveries do not multiply the count, create progress revisions or retain external resource links or conversation text
+
+### Requirement: One cross-plan return summary in the rail and Work Status
+
+Rail and Work Status SHALL show one selectable line of witnessed digest transitions across their scoped plans since the summary's seen points. With no changes they SHALL show no summary. Counts SHALL qualify partial coverage and describe transitions, not distinct tasks. The line and details SHALL use the effective language, host theme and accessible keyboard/touch controls.
+
+#### Scenario: Two changed plans
+- **WHEN** one scoped plan records two completions and another one new blocker since their displayed baselines
+- **THEN** the line communicates two completions and one new blocker, neither counts a transition in another scope, and activating it opens details identifying the contributing plans
+- **AND** after the reader sees those details the line clears for those displayed targets in both views on that device; later changes still appear
+
+#### Scenario: Nothing yet, nothing new, or unknown coverage
+- **WHEN** a plan has neither a usable prior point nor an observed interval, or all comparable intervals contain no highlights
+- **THEN** there is no invented change from revision zero and no summary for an empty comparison
+- **AND** missing, partial, unsupported or failed data never produce an exact zero or false all-clear; existing error and recovery controls remain usable
+
+#### Scenario: Frequent refresh or a change of reading
+- **WHEN** unchanged revisions repaint, the rail is parked, or a delayed digest returns after a switch of scope, binding, cleanup generation or account
+- **THEN** no repaint acknowledges a summary, no late result paints the new reading, and no unchanged poll repeats a full digest traversal
+- **AND** a large or partially loaded library has finite read/work limits and excluded plans are not marked seen

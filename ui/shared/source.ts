@@ -1,10 +1,10 @@
 // Reads through the host proxy. The guest never sees the service port or bearer.
-import type { GuestRequest, GuestRequestResult } from '@aiworker/sdk';
+import { GUEST_REQUEST_TIMEOUT_MS, type GuestRequest, type GuestRequestResult } from '@aiworker/sdk';
 import { PLAN_USER_CANCEL_PATH, type UserCancelRequest } from '../../shared/user-cancel.ts';
 import type { CancelResult } from './plan-user-cancel.ts';
 import type { DetailSnapshot as SharedDetailSnapshot, DetailFailureCause } from '../../shared/summary-types.ts';
 export type { DetailFailureCause } from '../../shared/summary-types.ts';
-import { planGraphQuery, parsePlanGraph } from './adapter.ts';
+import { planGraphQuery, parsePlanGraph, parseTaskHistory, parsePlanInsights } from './adapter.ts';
 import type { PlanGraphRequest, PlanGraphRead } from './model.ts';
 import type { CaptureRequest, CaptureIndex, CaptureComparison } from '../../shared/document-comparison.ts';
 import { CAPTURE_ROUTES, captureQuery, parseCaptureIndex, parseCaptureComparison, parseRunRead, reconcileBody, dismissLossBody, parseDismissLossReply, RUN_ROUTES, runQuery } from './adapter.ts';
@@ -13,7 +13,7 @@ import {
   ContractError, errorCode, parseLastAction, parseDocumentPage, parseHealth, parseHistoryPage, parsePlanActivity, parsePlanPage, parsePlansPage, parseSetup, query, ROUTES, setupBody,
   cleanupBody, parseCleanupReceipt, parseUserCancelReceipt, type CleanupAction, type CleanupRequest, type EnvelopeView, type SetupAction,
   digestQuery, parseChangeDigest, parseSearchState, parseSearchWindow, searchQuery, searchStateQuery,
-  NEEDS_YOU_ROUTE, needsYouListQuery, needsYouQuery, parseNeedsYouWindow, delegationQuery, durationsQuery,
+  NEEDS_YOU_ROUTE, needsYouListQuery, needsYouQuery, parseNeedsYouWindow, delegationQuery, delegationVersion, durationsQuery,
 } from './adapter.ts';
 import { NEEDS_YOU_LIMITS, type NeedsYouRequest } from '../../shared/needs-you.ts';
 import { SEARCH_LIMITS, type PlanActivityRequest } from '../../shared/progress.ts';
@@ -22,12 +22,17 @@ import type { DigestRequest, DigestView, ContributionView, DocumentBody, HealthV
 
 export interface ServiceHost {
   serviceRequest(request: GuestRequest): Promise<GuestRequestResult>;
+  /** The owning frame's existing generation fence, when this is a scoped read. */
+  isReadCurrent?(): boolean;
+  /** A narrower dispatch fence, e.g. a newer head refresh is already queued. */
+  canRetryRead?(): boolean;
 }
 
 export type FailureKind = 'not-approved' | 'paused' | 'disconnected' | 'unavailable' | 'busy' | 'damaged' | 'incompatible' | 'invalid' | 'not-found' | 'setup-lost' | 'setup-refused';
 export interface ReadFailure { kind: FailureKind; code: string; message: string }
 /** A retired search read supplies neither freshness authority nor capture metadata. */
-export type FreshnessResult = { state: 'fresh'; captureEnabled: boolean; inbox?: InboxFirst } | { state: 'retired' } | { state: 'failed'; failure: ReadFailure; identity: boolean };
+export interface RelationFreshness { key: string; revision: number; cleanupRev: number; value: NonNullable<PlanDetail['relations']> | null }
+export type FreshnessResult = { state: 'fresh'; captureEnabled: boolean; inbox?: InboxFirst; relations?: RelationFreshness } | { state: 'retired' } | { state: 'failed'; failure: ReadFailure; identity: boolean };
 
 /** Bounds per refresh; beyond them the read says it is partial instead of guessing. */
 export const MAX_LIST_PAGES = 10;
@@ -74,6 +79,35 @@ async function call(host: ServiceHost, path: string, q?: Record<string, string>,
   const result = await host.serviceRequest({ method, path, ...(q ? { query: q } : {}), ...(body !== undefined ? { body } : {}) });
   if (result.status !== 200) throw new HttpError(result.status, errorCode(result.body) ?? `http-${result.status}`, result.body, method);
   return result.body;
+}
+
+/** Explicit opt-in for ordinary progress list/detail reads. The whole reading
+ * (including pagination and revision restarts) shares one retry and deadline. */
+function progressRead(host: ServiceHost) {
+  const deadline = performance.now() + GUEST_REQUEST_TIMEOUT_MS;
+  const canRetry = () => host.isReadCurrent?.() !== false && host.canRetryRead?.() !== false;
+  let retried = false;
+  return async (path: typeof ROUTES.plans | typeof ROUTES.plan, query?: Record<string, string>) => {
+    try { return await call(host, path, query); }
+    catch (error) {
+      if (retried || !(error instanceof HttpError) || error.status !== 503 || error.code !== 'busy') throw error;
+      const pause = 25;
+      if (!canRetry() || deadline - performance.now() <= pause) throw error;
+      retried = true;
+      await new Promise<void>(resolve => setTimeout(resolve, pause));
+      const remaining = deadline - performance.now();
+      if (remaining <= 0 || !canRetry()) throw error;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const result = await Promise.race([
+          call(host, path, query),
+          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(error), remaining); }),
+        ]);
+        if (performance.now() >= deadline || host.isReadCurrent?.() === false) throw error;
+        return result;
+      } finally { clearTimeout(timer); }
+    }
+  };
 }
 
 export interface ListScope { session?: string | null; directory?: string | null; archived?: 'exclude' | 'only' }
@@ -144,7 +178,7 @@ export function cleanupKnownReader(host: ServiceHost, known: readonly KnownPlan[
         if (row.exists && row.cleanup.state !== 'deleted') throw new ContractError('The plan list changed during cleanup counting.');
         return { plans: [] as KnownPlan[], visited: 1, nextCursor: next };
       }
-      const head = await readPlanHead(host, plan);
+      const head = await readPlanHead(host, plan, false, false);
       if (head.ok) {
         if (head.envelope.storeId !== expected.storeId || !same(head.envelope.binding)) throw changed();
         return { plans: [head.plan] as KnownPlan[], visited: 1, nextCursor: next };
@@ -223,6 +257,7 @@ const setupRefusal = (): ReadFailure => ({
 /** Null checks availability without plans; {} deliberately reads the unfiltered history board. */
 /** `intent`: the surface paints task rows, so it asks for each plan's waiting-delegation token when advertised. */
 export async function readList(host: ServiceHost, scope: ListScope | null, maxPages = MAX_LIST_PAGES, inbox?: { demand: InboxDemand; mono: () => number }, intent = false): Promise<ListResult> {
+  const readPage = progressRead(host);
   let seen: ReturnType<typeof parseHealth> | undefined;
   try {
     let health = parseHealth(await call(host, ROUTES.health));
@@ -265,14 +300,15 @@ export async function readList(host: ServiceHost, scope: ListScope | null, maxPa
     const base = { limit: LIST_LIMIT, session: scope.session ?? null, directory: scope.session ? null : scope.directory ?? null, archived: health.planCleanup ? scope.archived ?? 'exclude' : null };
     // Older services ignore nothing silently: the extension is requested only when advertised.
     const askInbox = !!inbox && health.needsYouInbox === 1;
-    const intentQuery = delegationQuery(intent && health.delegationIntent === 1);
-    const firstBody = await call(host, ROUTES.plans, { ...query(base), ...intentQuery, ...(askInbox ? needsYouListQuery(inbox!.demand === 'rows') : {}) });
+    const intentQuery = delegationQuery(delegationVersion(intent, health));
+    const childrenQuery: Record<string, string> = health.childPlanProgress === 1 ? { childPlanProgress: '1' } : {};
+    const firstBody = await readPage(ROUTES.plans, { ...query(base), ...intentQuery, ...childrenQuery, ...(askInbox ? needsYouListQuery(inbox!.demand === 'rows') : {}) });
     const receivedAt = inbox?.mono() ?? 0;
     const first = parsePlansPage(firstBody);
     const plans = [...first.data];
     let cursor = first.nextCursor;
     for (let pages = 1; cursor && pages < maxPages; pages++) {
-      const next = parsePlansPage(await call(host, ROUTES.plans, { ...query({ ...base, cursor }), ...intentQuery }));
+      const next = parsePlansPage(await readPage(ROUTES.plans, { ...query({ ...base, cursor }), ...intentQuery, ...childrenQuery }));
       if (next.envelope.storeId !== first.envelope.storeId) throw new ContractError('The progress store changed while reading pages.');
       if (next.envelope.binding.sourceId !== first.envelope.binding.sourceId || next.envelope.binding.verified !== first.envelope.binding.verified) throw new ContractError('The progress binding changed while reading pages.');
       const verification = (e: EnvelopeView) => JSON.stringify(e.sources.map(s => [s.id, s.verified]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
@@ -391,12 +427,24 @@ const cleanupOf = (plan: PlanView) => `${plan.cleanup?.state ?? 'visible'}:${pla
  * changes between pages, the read restarts rather than mixing revisions. A page from another
  * store, source binding or plan is refused, even at the same revision: never a joined detail.
  */
-export async function readDetail(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id'>, mono: () => number = () => performance.now(), expected?: Pick<StoreRead, 'storeId' | 'binding'>, intent = false, durations = false): Promise<DetailResult> {
+export function checkedRelations(relations: PlanDetail['relations'], items: readonly ItemView[]): PlanDetail['relations'] {
+  if (!relations) return relations;
+  const ids = new Set(items.filter(i => i.kind === 'task').map(i => i.id));
+  if (![...relations.requires, ...relations.requiredBy].every(r => ids.has(r.item))) return null;
+  if (relations.children?.rows.some(r => !ids.has(r.item))) {
+    const { children: _, ...base } = relations;
+    return base;
+  }
+  return relations;
+}
+
+export async function readDetail(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id'>, mono: () => number = () => performance.now(), expected?: Pick<StoreRead, 'storeId' | 'binding'>, intent: import('../../shared/delegation-view.ts').DelegationQueryVersion = false, durations = false, relations = false): Promise<DetailResult> {
+  const readPage = progressRead(host);
   let snapshot: DetailSnapshot | null = null;
   try {
     for (let restarts = 0; restarts <= MAX_DETAIL_RESTARTS; restarts++) {
       // The delegation overlay and reported durations ride on the first page only (asked only when advertised).
-      const first = parsePlanPage(await call(host, ROUTES.plan, { ...query({ source: plan.sourceId, plan: plan.id }), ...delegationQuery(intent), ...durationsQuery(durations) }));
+      const first = parsePlanPage(await readPage(ROUTES.plan, { ...query({ source: plan.sourceId, plan: plan.id }), ...delegationQuery(intent), ...durationsQuery(durations), ...(relations ? { planRelations: '1' } : {}) }));
       if (first.plan.sourceId !== plan.sourceId || first.plan.id !== plan.id) throw new ContractError('The progress service answered for another plan.');
       if (expected && (first.envelope.storeId !== expected.storeId || first.envelope.binding.sourceId !== expected.binding.sourceId || first.envelope.binding.verified !== expected.binding.verified
         || !first.envelope.sources.some(s => s.id === plan.sourceId && s.verified))) throw new ContractError('The selected store, binding or recorded source verification changed.');
@@ -411,7 +459,7 @@ export async function readDetail(host: ServiceHost, plan: Pick<PlanView, 'source
       let mixed = false;
       for (let pages = 1; (itemsNext || contribNext) && pages < MAX_DETAIL_PAGES; pages++) {
         const cursor = itemsNext ?? contribNext!;
-        const next = parsePlanPage(await call(host, ROUTES.plan, query({ source: plan.sourceId, plan: plan.id, cursor })));
+        const next = parsePlanPage(await readPage(ROUTES.plan, query({ source: plan.sourceId, plan: plan.id, cursor })));
         if (pageIdentity(next) !== identity) throw new ContractError('The progress store changed while the plan was read.');
         if (expected && !next.envelope.sources.some(s => s.id === plan.sourceId && s.verified)) throw new ContractError('Recorded source verification changed while the plan was read.');
         // A progress revision or cleanup generation change mid-read restarts: never a joined detail.
@@ -423,6 +471,14 @@ export async function readDetail(host: ServiceHost, plan: Pick<PlanView, 'source
       }
       if (mixed) continue;
       if (itemsNext || contribNext) throw new DetailReadError('page-cap', 'The plan has more pages than this view reads at once.');
+      // The other end may have advanced during paging without changing this plan's pin.
+      let relationFacts = first.relations;
+      if (relations && (first.items.nextCursor || first.contributions.nextCursor)) {
+        const latest = parsePlanPage(await readPage(ROUTES.plan, { source: plan.sourceId, plan: plan.id, planRelations: '1' }));
+        if (pageIdentity(latest) !== identity) throw new ContractError('The progress store changed while the plan was read.');
+        if (latest.plan.revision !== first.plan.revision || cleanupOf(latest.plan) !== cleanupOf(first.plan)) continue;
+        relationFacts = latest.relations;
+      }
       const timing = first.timing && Object.fromEntries(Object.entries(first.timing.items).map(([id, t]) => [id, { ...t, receivedAt }]));
       // Same receipt anchor; a cached revisit keeps it, only a new reply supplies a new one.
       const blockedTiming = first.blockedTiming && Object.fromEntries([...first.blockedTiming].map(([id, t]) => [id, { ...t, receivedAt }]));
@@ -431,7 +487,7 @@ export async function readDetail(host: ServiceHost, plan: Pick<PlanView, 'source
       const reported = durations ? first.reportedDurations : null;
       const done = new Set(items.filter(i => i.kind === 'task' && i.status === 'done').map(i => i.id));
       const reportedDurations = reported && { planMs: reported.planMs, doneMs: new Map([...reported.doneMs].filter(([id]) => done.has(id))) };
-      return { ok: true, plan: first.plan, restarts, snapshot, detail: { key: first.plan.key, revision: first.plan.revision, items, contributions, links: first.links, ...(timing ? { timing } : {}), ...(blockedTiming ? { blockedTiming } : {}), ...(first.intent ? { intent: first.intent } : {}), ...(reportedDurations ? { reportedDurations } : {}) } };
+      return { ok: true, plan: first.plan, restarts, snapshot, detail: { key: first.plan.key, revision: first.plan.revision, items, contributions, links: first.links, ...(relations ? { relations: checkedRelations(relationFacts, items) } : {}), ...(timing ? { timing } : {}), ...(blockedTiming ? { blockedTiming } : {}), ...(first.intent ? { intent: first.intent } : {}), ...(reportedDurations ? { reportedDurations } : {}) } };
     }
     throw new DetailReadError('revision-restarts', 'The plan kept changing while it was read.');
   } catch (error) {
@@ -441,14 +497,22 @@ export async function readDetail(host: ServiceHost, plan: Pick<PlanView, 'source
 
 export type DocumentResult = { ok: true; body: DocumentBody } | { ok: false; failure: ReadFailure };
 
+type ReadingIdentity = Pick<StoreRead, 'storeId' | 'binding' | 'sources'>;
+
+function sameReadIdentity(a: ReadingIdentity, b: ReadingIdentity, source: string) {
+  return a.storeId === b.storeId && a.binding.sourceId === b.binding.sourceId && a.binding.verified === b.binding.verified &&
+    a.sources.find(s => s.id === source)?.verified === b.sources.find(s => s.id === source)?.verified;
+}
+
 /**
  * On-demand document text. Continuation pages pin the capture ID returned by the first page, so
  * the text is always one capture; if a newer capture lands mid-read, the service answers those
  * pages as historical and the whole body is reported as an earlier capture.
  */
-export async function readDocument(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id' | 'key'>): Promise<DocumentResult> {
+export async function readDocument(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id' | 'key'>, expected?: ReadingIdentity): Promise<DocumentResult> {
   try {
     const first = parseDocumentPage(await call(host, ROUTES.document, query({ source: plan.sourceId, plan: plan.id })));
+    if (expected && !sameReadIdentity(first.envelope, expected, plan.sourceId)) throw new ContractError('The document source or store changed during the read.');
     const captureId = first.document.captureId;
     let text = first.text;
     let cursor = first.nextCursor;
@@ -456,6 +520,9 @@ export async function readDocument(host: ServiceHost, plan: Pick<PlanView, 'sour
     for (let pages = 1; cursor && pages < MAX_DOCUMENT_PAGES; pages++) {
       if (captureId === undefined) throw new ContractError('The document has more pages but no capture to pin them to.');
       const next = parseDocumentPage(await call(host, ROUTES.document, query({ source: plan.sourceId, plan: plan.id, cursor, capture: captureId })));
+      if (!sameReadIdentity(next.envelope, first.envelope, plan.sourceId) || next.document.captureId !== captureId) {
+        throw new ContractError('The document source, store or capture changed during the read.');
+      }
       text = (text ?? '') + (next.text ?? '');
       historical ||= next.historical;
       cursor = next.nextCursor;
@@ -467,7 +534,22 @@ export async function readDocument(host: ServiceHost, plan: Pick<PlanView, 'sour
   }
 }
 
-export type HistoryResult = { ok: true; entries: HistoryEntry[]; truncated: boolean } | { ok: false; failure: ReadFailure };
+export type HistoryResult = { ok: true; entries: HistoryEntry[]; gap?: boolean; truncated: boolean } | { ok: false; failure: ReadFailure };
+
+export async function readTaskHistory(host: ServiceHost, r: PlanActivityRequest, item: string, older?: string) {
+  const from = older ? Number(older.split('.')[0]) : r.through;
+  const page = async (cursor?: string) => parseTaskHistory(await call(host, ROUTES.history,
+    query({ source: r.source, plan: r.plan, through: r.through, item, older: cursor })), r, item, from);
+  const first = await page(older);
+  if (!first.resume) return first;
+  const resumed = await page(first.resume);
+  if (resumed.resume) throw new ContractError('Invalid task history continuation.');
+  return resumed;
+}
+
+export async function readPlanInsights(host: ServiceHost, r: PlanActivityRequest) {
+  return parsePlanInsights(await call(host, ROUTES.history, query({ source: r.source, plan: r.plan, through: r.through, insights: '1' })), r);
+}
 
 export async function readPlanActivity(host: ServiceHost, r: PlanActivityRequest) {
   try {
@@ -481,7 +563,7 @@ export async function readPlanActivity(host: ServiceHost, r: PlanActivityRequest
 }
 
 /** Read a suffix through the listed revision; keep wire order for transition labels in historyBlock. */
-export async function readHistory(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id' | 'revision'>, maxPages = 5): Promise<HistoryResult> {
+export async function readHistory(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id' | 'revision'>, maxPages = 5, scopeCounts = false, expected?: ReadingIdentity): Promise<HistoryResult> {
   try {
     if (!Number.isSafeInteger(plan.revision) || plan.revision < 1 || !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 5) throw new ContractError('Invalid history read boundary.');
     // Committed revisions start at 1 and append atomically, without per-row retention.
@@ -489,10 +571,32 @@ export async function readHistory(host: ServiceHost, plan: Pick<PlanView, 'sourc
     // than trusting that equivalence for a damaged, imported or future sparse store.
     const start = Math.max(0, plan.revision - maxPages * LIST_LIMIT);
     const entries: HistoryEntry[] = [];
+    let identity = expected;
+    const checkedPage = (body: string) => {
+      const page = parseHistoryPage(body);
+      const current = page.envelope;
+      identity ??= current;
+      if (!sameReadIdentity(current, identity, plan.sourceId)) {
+        throw new ContractError('The history source or store changed during the read.');
+      }
+      return page;
+    };
+    if (scopeCounts) {
+      for (let afterRevision = start; afterRevision < plan.revision; afterRevision += LIST_LIMIT) {
+        const limit = Math.min(LIST_LIMIT, plan.revision - afterRevision);
+        const page = checkedPage(await call(host, ROUTES.history, query({ source: plan.sourceId, plan: plan.id, limit, scopeCounts: '1', afterRevision })));
+        let previous = afterRevision;
+        for (const row of page.data) {
+          if (row.revision <= previous || row.revision > afterRevision + limit) throw new ContractError('Invalid revision window.');
+          entries.push(row); previous = row.revision;
+        }
+      }
+      return { ok: true, entries, truncated: start > 0, gap: entries.length !== plan.revision - start || entries.some(entry => !entry.counts) };
+    }
     let cursor: string | null = start ? String(start) : null;
     let pages = 0;
     do {
-      const page = parseHistoryPage(await call(host, ROUTES.history, query({ source: plan.sourceId, plan: plan.id, cursor, limit: LIST_LIMIT })));
+      const page = checkedPage(await call(host, ROUTES.history, query({ source: plan.sourceId, plan: plan.id, cursor, limit: LIST_LIMIT })));
       for (const entry of page.data) {
         if (entries.at(-1)?.revision === plan.revision) break;
         if (entry.revision !== start + entries.length + 1) throw new ContractError('The recorded history is incomplete.');
@@ -538,29 +642,31 @@ export async function readSearchWindow(host: ServiceHost, request: SearchRequest
 export type SearchStateResult = { ok: true; state: SearchStateView; inbox?: InboxFirst } | { ok: false; failure: ReadFailure; status: number | null };
 
 /** Point-lookup freshness of at most 50 displayed keys (GET /v1/search-state). Failure is never "missing". */
-export async function readSearchState(host: ServiceHost, storeId: string, keys: SearchKeyView[], inbox?: { demand: InboxDemand; mono: () => number }): Promise<SearchStateResult> {
+export async function readSearchState(host: ServiceHost, storeId: string, keys: SearchKeyView[], inbox?: { demand: InboxDemand; mono: () => number }, relations = false): Promise<SearchStateResult> {
   try {
-    const body = await call(host, ROUTES.searchState, { ...searchStateQuery(storeId, keys), ...(inbox ? needsYouListQuery(inbox.demand === 'rows') : {}) });
+    const body = await call(host, ROUTES.searchState, { ...searchStateQuery(storeId, keys), ...(inbox ? needsYouListQuery(inbox.demand === 'rows') : {}), ...(relations ? { planRelations: '1' } : {}) });
     const receivedAt = inbox?.mono() ?? 0;
-    const state = parseSearchState(body, storeId, keys);
+    const state = parseSearchState(body, storeId, keys, relations);
     return { ok: true, state, ...(inbox ? { inbox: firstInbox(true, body, state, inbox.demand === 'rows', receivedAt) } : {}) };
   } catch (error) {
     return { ok: false, failure: classify(error), status: error instanceof HttpError ? error.status : null };
   }
 }
 
-export type PlanHeadResult = { ok: true; envelope: EnvelopeView; plan: PlanView; intent?: PlanDetail['intent'] } | { ok: false; failure: ReadFailure; status: number | null };
+export type PlanHeadResult = { ok: true; envelope: EnvelopeView; plan: PlanView; intent?: PlanDetail['intent']; relations?: PlanDetail['relations'] } | { ok: false; failure: ReadFailure; status: number | null };
 
 /**
  * Review preflight: the FIRST page of /v1/plan only, validated envelope and plan metadata. Item and
  * contribution cursors are never followed: one bounded live read, not a detail or history download.
  * Task-row readers may opt into the validated intent overlay and its token on this same head.
  */
-export async function readPlanHead(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id'>, intent = false): Promise<PlanHeadResult> {
+export async function readPlanHead(host: ServiceHost, plan: Pick<PlanView, 'sourceId' | 'id'>, intent: import('../../shared/delegation-view.ts').DelegationQueryVersion = false, retryBusy = true, relations = false): Promise<PlanHeadResult> {
   try {
-    const first = parsePlanPage(await call(host, ROUTES.plan, { ...query({ source: plan.sourceId, plan: plan.id }), ...delegationQuery(intent) }));
+    const q = { ...query({ source: plan.sourceId, plan: plan.id }), ...delegationQuery(intent), ...(relations ? { planRelations: '1' } : {}) };
+    // Cleanup counting deliberately spends exactly one request per budgeted step.
+    const first = parsePlanPage(await (retryBusy ? progressRead(host)(ROUTES.plan, q) : call(host, ROUTES.plan, q)));
     if (first.plan.sourceId !== plan.sourceId || first.plan.id !== plan.id) throw new ContractError('The progress service answered for another plan.');
-    return { ok: true, envelope: first.envelope, plan: intent ? { ...first.plan, delegationToken: first.intent?.token } : first.plan, ...(intent ? { intent: first.intent } : {}) };
+    return { ok: true, envelope: first.envelope, plan: intent ? { ...first.plan, delegationToken: first.intent?.token } : first.plan, ...(intent ? { intent: first.intent } : {}), ...(relations ? { relations: first.relations } : {}) };
   } catch (error) {
     return { ok: false, failure: classify(error), status: error instanceof HttpError ? error.status : null };
   }

@@ -75,6 +75,27 @@ export async function releaseJourneys(o:Parameters<typeof reportingSessionsJourn
   await invoke(a.id,{agent:'general',description:'Release refused worker',prompt:'Complete synthetic bounded work.'},'subagent');
   await intent('refused','delegation-refused');check('conflict-refusal-no-assignment',!(await detail()).items.data.find(i=>i.id==='task-c')!.assigneeSessionId);
   await browser.shot('release-intent-conflict');
+  stage('release-labelled-native-dispatches');
+  const labelledPlan='release-labels';
+  const labelled=()=>get(labelledPlan);
+  await report({op:'start',plan:labelledPlan,oid:'labels-start',rev:0,title:'Labelled native workers',
+    items:['lint','docs'].map(id=>({id,title:id,kind:'task'}))});
+  for(const label of ['lint','docs']){
+    const reply=await report({op:'delegate',plan:labelledPlan,oid:`declare-${label}`,rev:1,label,assign:[label]});
+    check(`native-declare-${label}`,reply.labelledDelegation?.label===label&&reply.labelledDelegation.state==='pending'&&!reply.delegation);
+  }
+  const children=new Map<string,string>();
+  for(const label of ['docs','lint']){
+    await invoke(a.id,{agent:'general',description:`[ap:${label}] Check synthetic ${label}`,prompt:'Complete synthetic bounded work.'},'subagent');
+    const child=await wait(async()=>(await labelled())?.items.find(i=>i.id===label)?.assigneeSessionId,Boolean,`verified native ${label} assignment`);
+    assert.ok(typeof child==='string');
+    const identity=await client.session.get({sessionID:child});
+    check(`native-bind-${label}`,identity.parentID===a.id&&identity.projectID===a.projectID&&identity.location.directory===location.directory);
+    children.set(label,child);
+  }
+  check('native-distinct-labelled-children',children.get('docs')!==children.get('lint'));
+  const rejected=await report({op:'change',plan:labelledPlan,oid:'sibling-report',rev:3,changes:[{id:'lint',status:'done'}]},children.get('docs')!);
+  check('native-labelled-sibling-report-refused',rejected.error==='assignment'&&(await labelled())?.revision===3);
   stage('release-atomic-finish');
   const finishPlan='release-finish';
   await report({op:'start',plan:finishPlan,oid:'finish-start',rev:0,title:'Atomic finish demonstration',items:[{id:'finish-task',title:'Finish task',kind:'task'}]});
@@ -147,5 +168,14 @@ export async function releaseJourneys(o:Parameters<typeof reportingSessionsJourn
   await browser.selectSession('Release inbox reviewer');await openRail();
   await wait(()=>browser.guest('panel','!!document.querySelector("[data-testid=plan-release-decisions]")&&!document.querySelector("[data-testid=plan-plan-alpha]")'),Boolean,'fresh host reconnect reading');
   check('browser-reconnect-current-session',true);await browser.shot('release-reconnect');
+  stage('release-discovery');
+  const discovery = 'release-discovery';
+  const started = await report({ op: 'start', plan: discovery, oid: 'start-discovery', rev: 0, title: 'Installer follow-up',
+    items: [{ id: 'setup', title: 'Check installer', kind: 'task' }, { id: 'migration', title: 'Repair migration', kind: 'task' }] }, b.id);
+  assert.equal(started.rev, 1);
+  const linked = await report({ op: 'relate', plan: discovery, oid: 'link-origin', rev: 1, item: 'migration', action: 'set',
+    relation: { kind: 'discovered-from', plan: discovery, item: 'setup' } }, b.id);
+  check('installed-companion-discovery', linked.rev === 2 &&
+    (await readJourneyStore(() => store.detail(binding.source.id, discovery))).items.data.some(i => i.id === 'migration' && i.discoveredFrom === 'setup'));
   return {checks,realDispatches:3,parallelChildren:2,atomicFinish:{conflict:true,replay:true,oneRevision:true},intentStates:['pending','reserved','cancelled','refused'],limits:['Host/source switching with a held reply remain unexecuted; not certified by this journey.','Reconnect covers browser transport plus reload, not host-process restart or mobile relay.','Linux web only; physical phone acceptance is owner-only.']};
 }

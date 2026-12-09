@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { childPlanProgressModules } from './child-plan-progress-modules.ts';
 import * as i18n from '../../ui/shared/i18n.ts';
 import * as format from '../../ui/shared/format.ts';
 import * as model from '../../ui/shared/model.ts';
@@ -45,6 +46,7 @@ function fixture(locale = 'en', saved: number | null = null) {
   runInNewContext(code, {
     exports, Date, Intl, window, document: { createElement: (tag: string) => new Element(tag) },
     require: (path: string) => ({
+      ...childPlanProgressModules,
       './i18n.ts': i18n, './format.ts': format, './model.ts': model, './live.ts': live, './scope.ts': scope,
       './quiet-plans.ts': quiet, './plan-user-cancel.ts': cancellation, './plan-status.ts': planStatus, './turn-observation.ts': turnObservation, './reported-durations-view.ts': { planSpanLabel: () => null, doneSpanLabel: () => null },
       './change-digest-checkpoint.ts': { CheckpointStore: class { async read(identity: unknown) { checkpointReads.push(identity); return saved === null ? { state: 'absent' } : { state: 'saved', revision: saved }; } } },
@@ -264,6 +266,9 @@ test('View current task in History schedules a paint and reveals only after curr
     shell, pendingTask: null, shownDigest: null, copy: () => copy,
     messages: { en: copy, ru: copy, 'zh-CN': copy }, said: (en: string) => en,
     el: (tag: string) => new Element(tag), testid: (n: Element, id: string) => { n.dataset.testid = id; return n; },
+    historyMapReading: () => ({ historyNotice: () => null, map() {}, cancel() {} }),
+    taskHistoryReading: () => ({ taskPicker: () => null, revisions: () => new Element('div') }),
+    revisionHistory: () => new Element('div'),
     surface: () => false, trusted: () => false, cleanupBlock: () => new Element('div'),
     visiblePlans: () => [plan], readingScope: () => 'fixture', isSearching: () => false, selectedPlan: () => plan,
     compactInbox: null, hiddenInboxAction: () => [], historyBlock: () => new Element('div'),

@@ -1,24 +1,28 @@
+import { historyMapReading, restoreHistoryMapFocus } from '../shared/history-map-reading.ts';
+import { taskHistoryReading } from '../shared/task-history-reading.ts';
+import { revisionHistory } from '../shared/revision-history-reading.ts';
 import { RECENT_SCOPES, startView, type ViewContext } from '../shared/app.ts';
 import { RecentMemory } from '../shared/refresh.ts';
-import { advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, historyBlock, loadingBlock, narrowSurface, peopleBlock, planDetail, planPicker, ProgressShell, quietCheck, quietNotice, recoveredHeading, retryRead, staleBlock, testid } from '../shared/components.ts';
+import { advancedDetails, button, documentBlock, documentView, el, emptyBlock, failureBlock, failureFacts, loadingBlock, narrowSurface, peopleBlock, planDetail, planPicker, ProgressShell, quietCheck, quietNotice, recoveredHeading, retryRead, staleBlock, testid } from '../shared/components.ts';
 import { ReportingHealth } from '../shared/reporting-health.ts';
 import { reportingHealthBlock } from '../shared/reporting-health-view.ts';
 import { CompactInbox, inboxSection, revealInboxTask } from '../shared/inbox-view.ts';
 import type { InboxRowView } from '../shared/model.ts';
 import { lifecycleLabel, summarize, type PlanView } from '../shared/model.ts';
 import { resolveLanguage, type InterfaceLanguage } from '../shared/i18n.ts';
-import { contextListScope, contextScope, pickPlan, projectsFor } from '../shared/scope.ts';
+import { contextListScope, contextScope, projectsFor } from '../shared/scope.ts';
 import { initialSetupUi, reloadNote, retireSetupSteps, setupBlock, type SetupUi } from '../shared/setup.ts';
 import { cleanupBlock, cleanupNotice } from '../shared/cleanup-view.ts';
 import { censusFor, planFacts } from '../shared/census.ts';
 import { runClaim, subagentsBlock } from '../shared/census-view.ts';
 import { planProject, sessionLabel } from '../shared/live.ts';
-import { createMapFrame, preserveMapFocus } from '../shared/dependency-map-view.ts';
+import { createMapFrame, missingMapPreviewFocus, preserveMapFocus } from '../shared/dependency-map-view.ts';
 import { warningLine } from '../shared/primitives.ts';
 import { DefaultViewChoice, resolveDefaultView, viewReadingKey, type DetailView } from '../shared/default-view.ts';
-import { railPlanKey as storeKey } from '../shared/plan-selection.ts';
+import { automaticPlanForChoices, railPlanKey as storeKey } from '../shared/plan-selection.ts';
 import { admitsQuiet, quietDays, quietLabel } from '../shared/quiet-plans.ts';
 import { quietEmpty } from '../shared/components.ts';
+import { returnSummaryBlock } from '../shared/return-summary-view.ts';
 
 const messages = {
   en: { heading: 'Agent progress', noSession: 'No session selected', openProgress: 'Open a session to see its progress.', setup: 'Agent Progress is not set up yet', connect: 'Connect it to OpenCode to start showing plans.', capture: 'Recording is off; new progress isn’t saved.', openPlan: 'Open a session to see its plan.', noPlan: 'No plan yet', appears: 'When an agent in this session shares its plan, it shows up here.', about: 'About this plan', contribution: (name: string) => `Helps with ${name}’s plan`, details: 'Details', truncated: 'Some counts may be incomplete.', watched: 'Live sessions watched', helping: 'helping · ' },
@@ -141,8 +145,10 @@ startView<Ui>({
   retire: (reason) => { if (reason !== 'hidden') { viewChoice.reset(); shell.reset(reason === 'reset'); } reporting.retire(); railMap.retire(reason); },
   afterPaint: (root, vc) => {
     shell.afterPaint(root);
+    restoreHistoryMapFocus(root, vc.reading);
     railMap.afterPaint(root, vc, current(vc), listSwitch);
   },
+  missingFocus: missingMapPreviewFocus,
   preserveFocus: preserveMapFocus,
   // The chosen plan is remembered per session, so reopening the panel keeps it.
   onContext: (vc) => {
@@ -160,7 +166,9 @@ startView<Ui>({
     void vc.storage.get(storeKey(id)).then((v) => {
       if (typeof v !== 'string' || generation !== selectionGeneration) return;
       recentSelection.set(id, v);
-      if (vc.ui.selected !== v) vc.setUi({ selected: v });
+      // The context snapshot may predate the reset above. The generation, not that snapshot,
+      // tells us whether this restore can still apply.
+      vc.setUi({ selected: v });
     }).catch(() => {});
   },
   paint(root, vc) {
@@ -168,7 +176,9 @@ startView<Ui>({
     const { read, failure, env } = vc;
     const language = resolveLanguage('auto', env.locale), t = messages[language];
     // Map work belongs to the selected session's reading of its plan, and runs only while Map is shown.
-    const shown = current(vc), session = vc.session?.id;
+    const scope = contextScope(read?.plans ?? [], vc.session?.id, vc.directory);
+    const choices = scope.kind === 'none' ? [] : visibleChoices(scope.plans, vc);
+    const shown = shownPlan(choices, vc.ui.selected), session = vc.session?.id;
     shell.reconcile(vc, shown);
     const mapShown = vc.ui.presentation === 'map' && !!shown && !!session && !shell.activePanel;
     railMap.sync(vc, shown && session ? shown : null, `rail:${session}`, mapShown);
@@ -198,8 +208,6 @@ startView<Ui>({
     const reload = reloadNote(vc);
     if (reload) root.append(reload);
     if (!read.captureEnabled) root.append(testid(warningLine(t.capture), 'capture-off'));
-    const scope = contextScope(read.plans, vc.session?.id, vc.directory);
-    const choices = scope.kind === 'none' ? [] : scope.plans.filter(p => admitsQuiet(p, vc.quiet.hide, env.now));
     // One run visit of the selected session, shared by its separate roster and the map's cards (never widened).
     const verified = !!shown && !!session && read.binding.verified && shown.sourceId === env.boundSource;
     const runRequest = shown && session ? runClaim(read, session, shown) : null;
@@ -212,7 +220,7 @@ startView<Ui>({
       root.append(scope.plans.length ? quietEmpty(vc) : emptyBlock('empty-state', t.noPlan, t.appears));
     } else {
       const generation = selectionGeneration;
-      const plan = pickPlan(choices, vc.ui.selected);
+      const plan = shown;
       // The title is the picker (several plans): built fresh each paint, so it carries this paint's choice guard.
       const choose = plan && choices.length > 1 ? (standalone = false) => picker(choices, plan, scope.kind === 'session' ? scope.sessionId : null, standalone, (key) => {
         if (generation !== selectionGeneration) return;
@@ -224,31 +232,46 @@ startView<Ui>({
       // D8 wiring (S2-H): the pressed view comes from the frame's default-view decision, and this
       // activation records the explicit choice (including re-pressing the provisional List).
       if (surface(root, vc, plan, choose?.(true) ?? null)) { if (plan) root.append(cleanupBlock(vc, plan)); return; }
+      const summary = vc.returnSummary(choices);
+      const returnBlock = summary && returnSummaryBlock(summary, {
+        language, handoff: vc.handoff, fallback: root => root.querySelector('[data-testid="plan-title"]'),
+      });
+      if (returnBlock) root.append(returnBlock);
       if (plan) root.dataset.readingMode = vc.ui.presentation === 'list' ? 'progress' : vc.ui.presentation;
+      const navigation = plan && historyMapReading(vc, plan, item => { railMap.enter(item); chooseView(vc, 'map'); }, () => chooseView(vc, 'history'));
       const change = (mode: DetailView) => {
+        if (mode === 'history' && navigation?.visiting) { navigation.back(); return; }
+        navigation?.cancel();
         if (mode === 'list' && mapShown) { railMap.leave(true); return; }
         if (mode === 'map') railMap.enter(); else railMap.leave();
         chooseView(vc, mode);
       };
+      const retrospective = plan && taskHistoryReading(vc, plan, () => chooseView(vc, 'history'), navigation?.link);
       const viewSwitch = plan && session ? shell.switchView(vc.ui.presentation, change, language) : undefined;
       if (viewSwitch && !mapShown) root.append(viewSwitch);
       if (plan && mapShown && session) {
         // The map keeps its own header and title; the compact picker stays above it.
         const host = testid(el('div', 'ap-map-host'), 'map-host');
         root.append(host);
-        railMap.paint(host, vc, { plan, viewSwitch, scope: `rail:${session}`, runs: runRequest ? { request: runRequest.request, panel: runs } : null, census: censusFor(session, vc.directory, vc.live) });
+        const result = railMap.paint(host, vc, { plan, viewSwitch, scope: `rail:${session}`, runs: runRequest ? { request: runRequest.request, panel: runs } : null, census: censusFor(session, vc.directory, vc.live) });
+        navigation?.map(host, result);
         root.append(cleanupBlock(vc, plan));
       } else if (plan && vc.ui.presentation === 'document') {
         const docHooks = { get: () => vc.document(plan), request: () => vc.requestDocument(plan) };
         root.append(documentView(root, env.locale, shell.documentBack(change), documentBlock(plan, env, 'inline', docHooks)), cleanupBlock(vc, plan));
         return;
       } else if (plan && vc.ui.presentation === 'history') {
+        const notice = navigation?.historyNotice();
+        if (notice) root.append(notice);
         if (!vc.history(plan)) vc.requestHistory(plan);
-        root.append(historyBlock(plan, vc.history(plan), env, () => vc.requestHistory(plan)), cleanupBlock(vc, plan));
+        const current = vc.detail(plan);
+        const task = current?.state === 'ready' && retrospective!.taskPicker(current.value);
+        if (task) root.append(task);
+        root.append(revisionHistory(vc, plan, navigation?.link), cleanupBlock(vc, plan));
       } else if (plan) {
         // D8 wiring (S2-H): pass `pending: true` while this reading's default view is undecided, so
         // only the loading placeholder paints (no complete rows) until List or Map is settled.
-        const article = planDetail(plan, env, { ...hooks(vc, plan), activity: vc.planActivity(plan) }, {
+        const article = planDetail(plan, env, { ...hooks(vc, plan), activity: vc.planActivity(plan), taskHistory: retrospective?.open }, {
           document: 'omit', compareSession: scope.kind === 'session' ? scope.sessionId : null, reading: vc.reading, shell: true,
           pending: viewChoice.current.pending,
         });
@@ -300,10 +323,15 @@ function pinnedScope(vc: ViewContext<Ui>, language: InterfaceLanguage) {
   return line;
 }
 
+const visibleChoices = (plans: PlanView[], vc: ViewContext<Ui>) =>
+  plans.filter(p => admitsQuiet(p, vc.quiet.hide, vc.env.now));
+const shownPlan = (choices: PlanView[], selected: Ui['selected']) =>
+  choices.find(p => p.key === selected) ?? automaticPlanForChoices(choices);
+
 function current(vc: ViewContext<Ui>) {
   if (!vc.read) return null;
   const scope = contextScope(vc.read.plans, vc.session?.id, vc.directory);
-  return scope.kind === 'none' ? null : pickPlan(scope.plans.filter(p => admitsQuiet(p, vc.quiet.hide, vc.env.now)), vc.ui.selected);
+  return scope.kind === 'none' ? null : shownPlan(visibleChoices(scope.plans, vc), vc.ui.selected);
 }
 
 function hooks(vc: ViewContext<Ui>, plan: PlanView) {

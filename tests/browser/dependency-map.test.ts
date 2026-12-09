@@ -161,6 +161,8 @@ test('complete HTTP pairing, bounded retries, independent readings and retired c
     }).outputText, { exports: {}, require: (name: string) => {
       if (name === '@aiworker/sdk/ui') return { mountSelect: (_n: unknown, options: { onChange: typeof choosePlan }) => { choosePlan = options.onChange; } };
       if (name.endsWith('/app.ts')) return { startView: (spec: unknown) => { railSpec = spec; } };
+      if (name.endsWith('/history-map-reading.ts')) return { restoreHistoryMapFocus() {}, historyMapReading: () => ({ historyNotice: () => null, map() {}, cancel() {} }) };
+      if (name.endsWith('/task-history-reading.ts')) return { taskHistoryReading: () => ({ taskPicker: () => null }) };
       if (name.endsWith('/scope.ts')) return scope;
       if (name.endsWith('/plan-selection.ts')) return planSelection;
       if (name.endsWith('/quiet-plans.ts')) return quiet;
@@ -187,7 +189,7 @@ test('complete HTTP pairing, bounded retries, independent readings and retired c
     const vc: any = { identity: 'synthetic-identity', session: { id: 'M' }, directory: '/fixture/main',
       ui: { selected: null }, read: { plans: [c.plan, otherPlan], binding: { verified: false }, captureEnabled: true },
       env: { boundSource: null, now: Date.now() }, quiet: { hide: true },
-      planActivity: () => null,
+      planActivity: () => null, returnSummary: () => null,
       storage: { get: () => { preferenceReads++; return new Promise<string>(resolve => preferences.push(resolve)); }, set: async () => {} },
       setUi: (patch: unknown) => { vc.ui = { ...vc.ui, ...patch as object }; }, detail: () => null, summary: () => null, document: () => null };
     railSpec.onContext(vc); railSpec.paint(node(), vc); choosePlan(otherPlan.key);

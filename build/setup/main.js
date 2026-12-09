@@ -49,39 +49,52 @@ function requirePlatformStoreFence(database, dataRoot) {
 function windowsPath(value, allowMissing = false) {
   return windowsPaths([value], allowMissing)[0];
 }
-function windowsPaths(values, allowMissing = false) {
-  return windowsPathsInner(values, allowMissing);
+function windowsPaths(values, allowMissing = false, database) {
+  return values.map((file) => database === undefined ? windowsPathsInner(file, allowMissing) : withOptionalSqliteSidecar(database, file, () => windowsPathsInner(file, allowMissing), () => windowsPathsInner(file, true)));
 }
-function windowsPathsInner(values, allowMissing = false) {
-  return values.map((value) => {
-    if (value.includes("\x00") || value.length > 4096 || !/^[a-z]:[\\/]/i.test(value))
+function windowsPathsInner(value, allowMissing) {
+  if (value.includes("\x00") || value.length > 4096 || !/^[a-z]:[\\/]/i.test(value))
+    throw new PlatformError("path-unverified");
+  const normalized = value.replaceAll("/", "\\");
+  const parts = normalized.slice(3).split("\\").filter(Boolean);
+  if (parts.some((p) => p === "." || p === ".." || /[<>:"|?*\x00-\x1f]/.test(p) || /[. ]$/.test(p) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(p)))
+    throw new PlatformError("path-unverified");
+  const clean = normalized.slice(0, 3) + parts.join("\\");
+  let current = clean;
+  const tail = [];
+  while (!existsSync(current)) {
+    if (lstatSync(current, { throwIfNoEntry: false }))
+      throw new PlatformError("symlink-escape");
+    if (!allowMissing)
       throw new PlatformError("path-unverified");
-    const normalized = value.replaceAll("/", "\\");
-    const parts = normalized.slice(3).split("\\").filter(Boolean);
-    if (parts.some((p) => p === "." || p === ".." || /[<>:"|?*\x00-\x1f]/.test(p) || /[. ]$/.test(p) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(p)))
+    tail.unshift(path.basename(current));
+    const parent = path.dirname(current);
+    if (parent === current)
       throw new PlatformError("path-unverified");
-    const clean = normalized.slice(0, 3) + parts.join("\\");
-    let current = clean;
-    const tail = [];
-    while (!existsSync(current)) {
-      if (lstatSync(current, { throwIfNoEntry: false }))
-        throw new PlatformError("symlink-escape");
-      if (!allowMissing)
-        throw new PlatformError("path-unverified");
-      tail.unshift(path.basename(current));
-      const parent = path.dirname(current);
-      if (parent === current)
-        throw new PlatformError("path-unverified");
-      current = parent;
-    }
-    for (let p = current;; p = path.dirname(p)) {
-      if (lstatSync(p).isSymbolicLink())
-        throw new PlatformError("symlink-escape");
-      if (path.dirname(p) === p)
-        break;
-    }
-    return path.join(realpathSync.native(current), ...tail);
-  });
+    current = parent;
+  }
+  for (let p = current;; p = path.dirname(p)) {
+    if (lstatSync(p).isSymbolicLink())
+      throw new PlatformError("symlink-escape");
+    if (path.dirname(p) === p)
+      break;
+  }
+  return path.join(realpathSync.native(current), ...tail);
+}
+var SQLITE_SIDECAR_SUFFIXES = ["-journal", "-wal", "-shm"];
+function isSqliteSidecar(database, file) {
+  return SQLITE_SIDECAR_SUFFIXES.some((suffix) => database + suffix === file);
+}
+function withOptionalSqliteSidecar(database, file, inspect, absent) {
+  try {
+    return inspect();
+  } catch (error) {
+    const e = error;
+    const exact = e?.path === file || windows && typeof e?.path === "string" && path.normalize(e.path).toLowerCase() === path.normalize(file).toLowerCase();
+    if (e?.code !== "ENOENT" || !exact || !isSqliteSidecar(database, file) || lstatSync(file, { throwIfNoEntry: false }))
+      throw error;
+    return absent();
+  }
 }
 function isOwned(file) {
   if (windows) {
@@ -93,8 +106,8 @@ function isOwned(file) {
 function sameWindowsDirectory(left, right) {
   return sameWindowsObject(left, right, true);
 }
-function sameWindowsObject(left, right, directory = false) {
-  const [a, b] = windowsPaths([left, right]);
+function sameWindowsObject(left, right, directory = false, options) {
+  const [a, b] = windowsPaths([left, right], options?.allowMissing);
   const first = lstatSync(a, { bigint: true }), second = lstatSync(b, { bigint: true });
   return (!directory || first.isDirectory() && second.isDirectory()) && first.ino !== 0n && first.dev === second.dev && first.ino === second.ino;
 }
@@ -169,6 +182,25 @@ function syncDirectory(dir) {
     closeSync(fd);
   }
 }
+
+// shared/plan-relations.ts
+var PLAN_RELATIONS = 1;
+var RELATION_LIMITS = { edges: 128, plans: 32, visits: 4096, snapshotBytes: 8 * 1024 * 1024 };
+function validRelation(value, localPlan, action) {
+  if (!record(value) || !identifier(value.plan))
+    return false;
+  if (value.kind === "discovered-from")
+    return value.plan === localPlan && identifier(value.item) && exact(value, "kind", "plan", "item");
+  if (value.plan === localPlan)
+    return false;
+  const keys = action === "set" ? ["kind", "plan", "targetRev"] : ["kind", "plan"];
+  if (value.kind === "child-plan")
+    return exact(value, ...keys) && (action === "remove" || integer(value.targetRev, 1));
+  return value.kind === "requires" && identifier(value.item) && exact(value, ...keys, "item") && (action === "remove" || integer(value.targetRev));
+}
+var record = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+var integer = (v, min = 0) => Number.isSafeInteger(v) && Number(v) >= min;
+var exact = (v, ...keys) => Object.keys(v).length === keys.length && keys.every((k) => Object.hasOwn(v, k));
 
 // shared/progress.ts
 var VERSION = 2;
@@ -249,9 +281,10 @@ function parseReportRequest(value) {
     stage: ["upload", "chunk", "items", "reopen"],
     commit: ["upload", "chunks", "title", "reopen"],
     link: ["child", "assign"],
-    delegate: ["assign"],
+    delegate: ["assign", "label"],
     bind: ["source", "confirm"],
-    finish: ["outcome", "changes"]
+    finish: ["outcome", "changes"],
+    relate: ["item", "action", "relation"]
   };
   validRequest(Object.hasOwn(fields, r.op), "op");
   validRequest(identifier(r.plan), "plan");
@@ -293,6 +326,8 @@ function parseReportRequest(value) {
     requireProgress(identifier(r.attributed));
   if (r.assign !== undefined)
     requireProgress(Array.isArray(r.assign) && r.assign.length <= LIMITS.planItems && r.assign.every(identifier));
+  if (Object.hasOwn(r, "label"))
+    requireProgress(identifier(r.label));
   if (r.upload !== undefined)
     requireProgress(identifier(r.upload));
   if (r.chunk !== undefined)
@@ -310,11 +345,13 @@ function parseReportRequest(value) {
   requireProgress(r.op !== "delegate" || Array.isArray(r.assign) && r.assign.length <= 50 && new Set(r.assign).size === r.assign.length);
   requireProgress(r.op !== "bind" || !!r.source);
   requireProgress(r.op !== "finish" || !!r.outcome);
+  validRequest(r.op !== "relate" || identifier(r.item) && (r.action === "set" || r.action === "remove") && validRelation(r.relation, r.plan, r.action), "relate");
   return JSON.parse(JSON.stringify(r));
 }
 var VALIDATION_HINTS = {
   request: "Send one request object.",
-  op: "Use a supported op: start, read, change, revise, stage, commit, link, delegate, bind, finish or handoff.",
+  op: "Use a supported op: start, read, change, revise, stage, commit, link, delegate, bind, finish, handoff or relate.",
+  relate: "Relate needs an existing local task, action set or remove, and exact target plan. Only requires names a target item. Set needs its observed plan revision (0 is only for absent requires tasks); remove omits it.",
   plan: "Use one concrete plan identifier (1-80 letters, digits, _, ., : or -, starting with a letter or digit); read does not accept wildcards.",
   fields: "Remove unsupported fields for this op. Read accepts only op, plan and optional 0-based page; omit page for a compact summary without items, or set page for paged detail. Mutations also require oid and rev.",
   oid: "Every mutation requires oid: a fresh identifier (1-80 letters, digits, _, ., : or -, starting with a letter or digit). Reuse only for an identical retry.",
@@ -363,7 +400,7 @@ function javascriptLiteral(value) {
 
 // setup/lifecycle.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
-import { existsSync as existsSync4, lstatSync as lstatSync5, realpathSync as realpathSync5, mkdirSync as mkdirSync2, readFileSync as readFileSync2, readdirSync, writeFileSync, renameSync, rmSync, rmdirSync, appendFileSync, unlinkSync as unlinkSync2 } from "node:fs";
+import { existsSync as existsSync2, lstatSync as lstatSync5, realpathSync as realpathSync5, mkdirSync as mkdirSync2, readFileSync as readFileSync2, readdirSync, writeFileSync, renameSync, rmSync, rmdirSync, appendFileSync, unlinkSync as unlinkSync2 } from "node:fs";
 import path5 from "node:path";
 
 // shared/store.ts
@@ -390,35 +427,51 @@ function graphItems(value, wire = false) {
     graphCheck(Array.isArray(dependencies) && dependencies.length <= GRAPH_LIMITS.dependencies && dependencies.every(identifier));
     return { id: v.id, kind: v.kind, status: v.status, parentId, dependencies: [...dependencies] };
   });
-  const byId = new Map(items.map((i) => [i.id, i]));
-  graphCheck(byId.size === items.length);
+  graphCheck(validItemGraph(items));
+  return items;
+}
+function validItemGraph(items) {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  if (byId.size !== items.length)
+    return false;
+  let hasParents = false, hasDependencies = false;
   for (const item of items) {
-    graphCheck(item.parentId === null || byId.get(item.parentId)?.kind === "group");
-    graphCheck(item.dependencies.every((id) => id !== item.id && byId.get(id)?.kind === "task"));
-  }
-  for (const edges of [(i) => i.parentId === null ? [] : [i.parentId], (i) => i.dependencies]) {
-    const done = new Set;
-    for (const item of items) {
-      const visiting = new Set;
-      const stack = [{ id: item.id, exit: false }];
-      while (stack.length) {
-        const frame = stack.pop();
-        if (frame.exit) {
-          visiting.delete(frame.id);
-          done.add(frame.id);
-          continue;
-        }
-        if (done.has(frame.id))
-          continue;
-        graphCheck(!visiting.has(frame.id));
-        visiting.add(frame.id);
-        stack.push({ id: frame.id, exit: true });
-        for (const id of edges(byId.get(frame.id)))
-          stack.push({ id, exit: false });
-      }
+    if (item.parentId != null) {
+      if (byId.get(item.parentId)?.kind !== "group")
+        return false;
+      hasParents = true;
+    }
+    if (item.dependencies?.length) {
+      if (item.dependencies.some((id) => byId.get(id)?.kind !== "task"))
+        return false;
+      hasDependencies = true;
     }
   }
-  return items;
+  return (!hasParents || acyclic((item) => item.parentId == null ? [] : [item.parentId])) && (!hasDependencies || acyclic((item) => item.dependencies ?? []));
+  function acyclic(edges) {
+    const done = new Set;
+    const visiting = new Set;
+    for (const item of items) {
+      if (done.has(item.id))
+        continue;
+      const stack = [{ id: item.id, exit: false }];
+      while (stack.length) {
+        const { id, exit } = stack.pop();
+        if (exit) {
+          visiting.delete(id);
+          done.add(id);
+        } else if (!done.has(id)) {
+          if (visiting.has(id))
+            return false;
+          visiting.add(id);
+          stack.push({ id, exit: true });
+          for (const target of edges(byId.get(id)))
+            stack.push({ id: target, exit: false });
+        }
+      }
+    }
+    return true;
+  }
 }
 
 // shared/subagent-runs.ts
@@ -438,7 +491,7 @@ var DELEGATION_VIEW_LIMITS = Object.freeze({
 // shared/cleanup.ts
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID, createHash } from "node:crypto";
-import { openSync as openSync2, closeSync as closeSync2, lstatSync as lstatSync3, unlinkSync, realpathSync as realpathSync3, existsSync as existsSync2 } from "node:fs";
+import { openSync as openSync2, closeSync as closeSync2, lstatSync as lstatSync3, unlinkSync, realpathSync as realpathSync3 } from "node:fs";
 import path3 from "node:path";
 var definitions = {
   cleanup_format: "CREATE TABLE cleanup_format(singleton INTEGER PRIMARY KEY CHECK(singleton=1), version INTEGER NOT NULL CHECK(version=1))",
@@ -510,9 +563,20 @@ function backup(db, file) {
   const owned = lstatSync3(parent);
   requireProgress(owned.isDirectory() && !owned.isSymbolicLink() && privatePaths([parent]), "binding");
   if (windows) {
-    const secured = [parent, file, ...["-journal", "-wal", "-shm"].map((s) => file + s)].filter(existsSync2);
+    const secured = [parent, file];
     const resolved = windowsPaths(secured);
-    requireProgress(existsSync2(file) && sameWindowsDirectory(resolved[0], parent) && resolved.every((v, i) => sameWindowsObject(v, secured[i])) && privatePaths(secured), "binding");
+    requireProgress(sameWindowsDirectory(resolved[0], parent) && resolved.every((v, i) => sameWindowsObject(v, secured[i])) && privatePaths(secured), "binding");
+    for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+      const sidecar = file + suffix;
+      withOptionalSqliteSidecar(file, sidecar, () => {
+        if (!lstatSync3(sidecar, { throwIfNoEntry: false }))
+          return;
+        const [name] = windowsPaths([sidecar], true);
+        requireProgress(sameWindowsObject(name, sidecar, false, { allowMissing: true }) && privatePaths([sidecar]), "binding");
+      }, () => {
+        requireProgress(sameWindowsDirectory(resolved[0], parent), "binding");
+      });
+    }
   } else
     requireProgress(realpathSync3(parent) === parent, "binding");
   const destination = path3.join(path3.dirname(file), `cleanup-backup-${randomUUID()}.sqlite`);
@@ -578,8 +642,54 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
+// shared/labelled-intents.ts
+var LIVE_DELEGATION_LIMIT = 128;
+var definitions2 = {
+  delegation_labels: `CREATE TABLE delegation_labels(source TEXT NOT NULL,parent TEXT NOT NULL,label TEXT NOT NULL,plan TEXT NOT NULL,oid TEXT NOT NULL,generation INTEGER NOT NULL,dispatch TEXT UNIQUE,cleanup_rev INTEGER NOT NULL,payload TEXT NOT NULL CHECK(json_valid(payload) AND length(CAST(payload AS BLOB))<=16384),PRIMARY KEY(source,parent,label))`,
+  delegation_labels_legacy: `CREATE TRIGGER delegation_labels_legacy BEFORE INSERT ON runs_intents WHEN EXISTS(SELECT 1 FROM delegation_labels WHERE source=NEW.source AND parent=NEW.parent) OR (SELECT (SELECT count(*) FROM runs_intents)+(SELECT count(*) FROM delegation_labels))>=${LIVE_DELEGATION_LIMIT} BEGIN SELECT RAISE(ABORT,'delegation-label-conflict'); END`,
+  delegation_labels_capture: `CREATE TRIGGER delegation_labels_capture AFTER UPDATE OF enabled ON meta WHEN NEW.enabled!=OLD.enabled BEGIN DELETE FROM delegation_labels; END`,
+  delegation_labels_close: `CREATE TRIGGER delegation_labels_close AFTER UPDATE ON plans WHEN json_extract(NEW.snapshot,'$.lifecycle')!='active' BEGIN
+    UPDATE receipts SET receipt=json_set(receipt,'$.labelledDelegation.state','retired','$.labelledDelegation.reason','closed') WHERE source=NEW.source AND plan=NEW.id AND oid IN(SELECT oid FROM delegation_labels WHERE source=NEW.source AND plan=NEW.id);
+    DELETE FROM delegation_labels WHERE source=NEW.source AND plan=NEW.id; END`,
+  delegation_labels_delete: `CREATE TRIGGER delegation_labels_delete AFTER DELETE ON plans BEGIN DELETE FROM delegation_labels WHERE source=OLD.source AND plan=OLD.id; END`,
+  delegation_labels_run_delete: `CREATE TRIGGER delegation_labels_run_delete AFTER DELETE ON runs_rows WHEN EXISTS(SELECT 1 FROM delegation_labels WHERE dispatch=OLD.id) BEGIN DELETE FROM delegation_labels WHERE dispatch=OLD.id; END`,
+  delegation_labels_run_settle: `CREATE TRIGGER delegation_labels_run_settle AFTER UPDATE OF payload ON runs_rows WHEN json_extract(OLD.payload,'$.ran.dispatchState')='pending' AND json_extract(NEW.payload,'$.ran.dispatchState')!='pending' BEGIN DELETE FROM delegation_labels WHERE dispatch=NEW.id; END`,
+  delegation_labels_dispatch: `CREATE INDEX delegation_labels_dispatch ON receipts(source,json_extract(receipt,'$.labelledDelegation.dispatchId')) WHERE json_type(receipt,'$.labelledDelegation.dispatchId')='text'`
+};
+var cleanupGuards = {
+  delegation_labels_archive_insert: `CREATE TRIGGER delegation_labels_archive_insert AFTER INSERT ON cleanup_state WHEN NEW.state!='visible' BEGIN DELETE FROM delegation_labels WHERE source=NEW.source AND plan=NEW.plan; END`,
+  delegation_labels_archive_update: `CREATE TRIGGER delegation_labels_archive_update AFTER UPDATE ON cleanup_state WHEN NEW.state!='visible' BEGIN DELETE FROM delegation_labels WHERE source=NEW.source AND plan=NEW.plan; END`
+};
+var normalize = (sql) => sql.trim().replace(/\s+/g, " ");
+function labelledIntentsInstalled(db) {
+  const rows = db.prepare("SELECT name,sql FROM sqlite_master WHERE name='delegation_labels' OR name GLOB 'delegation_labels_*'").all();
+  if (!rows.length)
+    return false;
+  const expected = { ...definitions2, ...rows.length > Object.keys(definitions2).length ? cleanupGuards : {} };
+  requireProgress(rows.length === Object.keys(expected).length && rows.every((r) => typeof r.name === "string" && Object.hasOwn(expected, r.name) && normalize(String(r.sql)) === normalize(expected[r.name])), "schema");
+  return true;
+}
+function installLabelledCleanupGuards(db) {
+  if (!labelledIntentsInstalled(db) || !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cleanup_state'").get())
+    return;
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='delegation_labels_archive_insert'").get())
+    for (const sql of Object.values(cleanupGuards))
+      db.exec(sql);
+}
+function installLabelledIntents(db) {
+  if (!labelledIntentsInstalled(db))
+    for (const sql of Object.values(definitions2))
+      db.exec(sql);
+  installLabelledCleanupGuards(db);
+}
+function dispatchLabel(description) {
+  if (typeof description !== "string")
+    return null;
+  return /^\[ap:([A-Za-z0-9][A-Za-z0-9_.:-]{0,79})\](?: |(?![\s\S]))/.exec(description.slice(0, 86))?.[1] ?? null;
+}
+
 // shared/subagent-runs.ts
-var RUN_LIMITS = Object.freeze({ parent: 1024, total: 16384, candidates: 256, candidateAdoptionMs: 300000, observationEpochs: 32, jobs: 64, claims: 256, intents: 128, page: 50, dtoBytes: 4096, responseBytes: 262144, queryBytes: 16384, cursorBytes: 4096, traversal: 2000, depth: 32, calls: 64, elapsedMs: 1e4 });
+var RUN_LIMITS = Object.freeze({ parent: 1024, total: 16384, candidates: 256, candidateAdoptionMs: 300000, observationEpochs: 32, jobs: 64, claims: 256, intents: LIVE_DELEGATION_LIMIT, page: 50, dtoBytes: 4096, responseBytes: 262144, queryBytes: 16384, cursorBytes: 4096, traversal: 2000, depth: 32, calls: 64, elapsedMs: 1e4 });
 var versionOne = {
   runs_format: "CREATE TABLE runs_format(singleton INTEGER PRIMARY KEY CHECK(singleton=1), version INTEGER NOT NULL CHECK(version=1), revision INTEGER NOT NULL, generation INTEGER NOT NULL, loss INTEGER NOT NULL CHECK(loss IN(0,1)))",
   runs_observation_epoch: "CREATE TABLE runs_observation_epoch(singleton INTEGER PRIMARY KEY CHECK(singleton=1), epoch INTEGER NOT NULL, invalid_through INTEGER NOT NULL)",
@@ -600,10 +710,10 @@ var versionOne = {
   runs_progress_change: "CREATE TRIGGER runs_progress_change AFTER UPDATE ON plans BEGIN UPDATE runs_format SET revision=revision+1 WHERE singleton=1; END"
 };
 var normalized2 = (s) => s.trim().replace(/\s+/g, " ");
-var integer = (v) => Number.isSafeInteger(v) && Number(v) >= 0;
+var integer2 = (v) => Number.isSafeInteger(v) && Number(v) >= 0;
 var obj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-var timestamp = (v) => integer(v) && v <= 8640000000000000;
-var definitions2 = { ...versionOne, runs_format: "CREATE TABLE runs_format(singleton INTEGER PRIMARY KEY CHECK(singleton=1), version INTEGER NOT NULL CHECK(version=2), revision INTEGER NOT NULL, generation INTEGER NOT NULL, loss INTEGER NOT NULL CHECK(loss IN(0,1)), last_loss_at INTEGER, loss_sequence INTEGER NOT NULL, dismissed_loss_sequence INTEGER NOT NULL)" };
+var timestamp = (v) => integer2(v) && v <= 8640000000000000;
+var definitions3 = { ...versionOne, runs_format: "CREATE TABLE runs_format(singleton INTEGER PRIMARY KEY CHECK(singleton=1), version INTEGER NOT NULL CHECK(version=2), revision INTEGER NOT NULL, generation INTEGER NOT NULL, loss INTEGER NOT NULL CHECK(loss IN(0,1)), last_loss_at INTEGER, loss_sequence INTEGER NOT NULL, dismissed_loss_sequence INTEGER NOT NULL)" };
 var epochless = { ...versionOne };
 delete epochless.runs_observation_epoch;
 epochless.runs_capture_epoch = epochless.runs_capture_epoch.replace(" UPDATE runs_observation_epoch SET invalid_through=epoch,epoch=epoch+1 WHERE singleton=1;", "");
@@ -613,13 +723,13 @@ function validateRuns(db, expected, version, epochs = true) {
   for (const r of rows)
     requireProgress(typeof r.name === "string" && expected[r.name] !== undefined && normalized2(String(r.sql)) === normalized2(expected[r.name]), "schema");
   const f = db.prepare("SELECT * FROM runs_format").all();
-  requireProgress(f.length === 1 && f[0].singleton === 1 && f[0].version === version && integer(f[0].revision) && integer(f[0].generation) && [0, 1].includes(Number(f[0].loss)), "schema");
+  requireProgress(f.length === 1 && f[0].singleton === 1 && f[0].version === version && integer2(f[0].revision) && integer2(f[0].generation) && [0, 1].includes(Number(f[0].loss)), "schema");
   const r = f[0];
   if (version === 2)
-    requireProgress(integer(r.loss_sequence) && integer(r.dismissed_loss_sequence) && r.dismissed_loss_sequence <= r.loss_sequence && (r.loss_sequence === 0 ? r.last_loss_at === null && r.dismissed_loss_sequence === 0 : r.loss === 1 && timestamp(r.last_loss_at)), "schema");
+    requireProgress(integer2(r.loss_sequence) && integer2(r.dismissed_loss_sequence) && r.dismissed_loss_sequence <= r.loss_sequence && (r.loss_sequence === 0 ? r.last_loss_at === null && r.dismissed_loss_sequence === 0 : r.loss === 1 && timestamp(r.last_loss_at)), "schema");
   if (epochs) {
     const e = db.prepare("SELECT * FROM runs_observation_epoch").all();
-    requireProgress(e.length === 1 && e[0].singleton === 1 && integer(e[0].epoch) && integer(e[0].invalid_through) && e[0].invalid_through <= e[0].epoch, "schema");
+    requireProgress(e.length === 1 && e[0].singleton === 1 && integer2(e[0].epoch) && integer2(e[0].invalid_through) && e[0].invalid_through <= e[0].epoch, "schema");
   }
   return r;
 }
@@ -629,7 +739,7 @@ function runFormat(db) {
     return null;
   const format = rows.find((r) => r.name === "runs_format");
   const version = normalized2(String(format?.sql)) === normalized2(versionOne.runs_format) ? 1 : 2;
-  validateRuns(db, version === 1 ? versionOne : definitions2, version);
+  validateRuns(db, version === 1 ? versionOne : definitions3, version);
   return version;
 }
 function runsInstalled(db) {
@@ -659,25 +769,25 @@ function installRuns(db) {
       return;
     const f = validateMigrationInput(db, oldEpochless);
     if (oldEpochless) {
-      db.exec(definitions2.runs_observation_epoch);
+      db.exec(definitions3.runs_observation_epoch);
       db.exec("INSERT INTO runs_observation_epoch VALUES(1,0,0)");
     }
     const triggers = ["runs_capture_epoch", "runs_plan_delete", "runs_progress_change"];
     for (const name of triggers)
       db.exec(`DROP TRIGGER ${name}`);
     db.exec("DROP TABLE runs_format");
-    db.exec(definitions2.runs_format);
+    db.exec(definitions3.runs_format);
     db.prepare("INSERT INTO runs_format VALUES(1,2,?,?,?,NULL,0,0)").run(Number(f.revision) + 1, f.generation, f.loss);
     for (const name of triggers)
-      db.exec(definitions2[name]);
-    validateRuns(db, definitions2, 2);
+      db.exec(definitions3[name]);
+    validateRuns(db, definitions3, 2);
     return;
   }
-  for (const sql of Object.values(definitions2))
+  for (const sql of Object.values(definitions3))
     db.exec(sql);
   db.exec("INSERT INTO runs_format VALUES(1,2,0,0,0,NULL,0,0)");
   db.exec("INSERT INTO runs_observation_epoch VALUES(1,0,0)");
-  validateRuns(db, definitions2, 2);
+  validateRuns(db, definitions3, 2);
 }
 function runControl(db) {
   requireProgress(runFormat(db) === 2, "schema");
@@ -689,7 +799,7 @@ function bump(db) {
 }
 function loss(db) {
   const now = Date.now(), f = db.prepare("SELECT loss_sequence,revision FROM runs_format WHERE singleton=1").get();
-  requireProgress(timestamp(now) && integer(f.loss_sequence) && f.loss_sequence < Number.MAX_SAFE_INTEGER && integer(f.revision) && f.revision < Number.MAX_SAFE_INTEGER, "schema");
+  requireProgress(timestamp(now) && integer2(f.loss_sequence) && f.loss_sequence < Number.MAX_SAFE_INTEGER && integer2(f.revision) && f.revision < Number.MAX_SAFE_INTEGER, "schema");
   db.prepare("UPDATE runs_format SET loss=1,last_loss_at=?,loss_sequence=loss_sequence+1,revision=revision+1 WHERE singleton=1").run(now);
 }
 function observationEpoch(db) {
@@ -712,15 +822,15 @@ function runCaptureUnavailable(db) {
   }
 }
 function claimValue(value) {
-  requireProgress(obj(value) && Object.keys(value).length === 6 && Object.keys(value).every((k) => ["oid", "outcome", "summary", "reportedAt", "sessionId", "association"].includes(k)) && identifier(value.oid) && identifier(value.sessionId) && ["done", "partial", "blocked"].includes(value.outcome) && typeof value.summary === "string" && value.summary.trim().length > 0 && value.summary.length <= 200 && !/[\u0000\r\n\u2028\u2029]/.test(value.summary) && integer(value.reportedAt) && ["execution", "session-only"].includes(value.association), "corrupt");
+  requireProgress(obj(value) && Object.keys(value).length === 6 && Object.keys(value).every((k) => ["oid", "outcome", "summary", "reportedAt", "sessionId", "association"].includes(k)) && identifier(value.oid) && identifier(value.sessionId) && ["done", "partial", "blocked"].includes(value.outcome) && typeof value.summary === "string" && value.summary.trim().length > 0 && value.summary.length <= 200 && !/[\u0000\r\n\u2028\u2029]/.test(value.summary) && integer2(value.reportedAt) && ["execution", "session-only"].includes(value.association), "corrupt");
   return { oid: value.oid, outcome: value.outcome, summary: value.summary, reportedAt: value.reportedAt, sessionId: value.sessionId, association: value.association };
 }
 function startEvent(value) {
-  requireProgress(Array.isArray(value) && value.length === 2 && identifier(value[0]) && integer(value[1]), "corrupt");
+  requireProgress(Array.isArray(value) && value.length === 2 && identifier(value[0]) && integer2(value[1]), "corrupt");
   return value;
 }
 function epochList(value) {
-  requireProgress(Array.isArray(value) && value.length <= RUN_LIMITS.observationEpochs && value.every(integer) && new Set(value).size === value.length, "corrupt");
+  requireProgress(Array.isArray(value) && value.length <= RUN_LIMITS.observationEpochs && value.every(integer2) && new Set(value).size === value.length, "corrupt");
   return value;
 }
 function factContinuity(startEpochs, factEpochs, startSequence, factSequence) {
@@ -759,7 +869,7 @@ function mergeEpochs(db, known, observed) {
 }
 function runEventEpochs(db, r, kind) {
   const value = db.prepare(`SELECT json_extract(payload,'$._${kind}Epochs') AS epochs,json_extract(payload,'$._epoch') AS epoch FROM runs_rows WHERE id=?`).get(r.id);
-  return value?.epochs ? epochList(JSON.parse(String(value.epochs))) : integer(value?.epoch) ? [Number(value.epoch)] : [];
+  return value?.epochs ? epochList(JSON.parse(String(value.epochs))) : integer2(value?.epoch) ? [Number(value.epoch)] : [];
 }
 function claimFence(value) {
   requireProgress(Array.isArray(value) && value.length === 2 && identifier(value[0]) && typeof value[1] === "string" && /^[a-f0-9]{64}$/.test(value[1]), "corrupt");
@@ -785,7 +895,7 @@ function row(value) {
     delete r._startEvent;
   }
   if (Object.hasOwn(r, "_epoch")) {
-    requireProgress(integer(r._epoch), "corrupt");
+    requireProgress(integer2(r._epoch), "corrupt");
     delete r._epoch;
   }
   for (const key of ["_startEpochs", "_endEpochs", "_claimEpochs"])
@@ -794,19 +904,19 @@ function row(value) {
       delete r[key];
     }
   if (Object.hasOwn(r, "_refresh")) {
-    requireProgress(Array.isArray(r._refresh) && r._refresh.length === 2 && integer(r._refresh[0]) && [0, 1, false, true].includes(r._refresh[1]), "corrupt");
+    requireProgress(Array.isArray(r._refresh) && r._refresh.length === 2 && integer2(r._refresh[0]) && [0, 1, false, true].includes(r._refresh[1]), "corrupt");
     delete r._refresh;
   }
   const keys = (v, allowed) => obj(v) && Object.keys(v).length === allowed.length && Object.keys(v).every((k) => allowed.includes(k));
-  const time = (v) => v === null || integer(v);
+  const time = (v) => v === null || integer2(v);
   requireProgress(keys(r, ["id", "kind", "source", "parentSessionId", "childSessionId", "tool", "agent", "description", "dispatch", "planContext", "ran", "claimed", "accepted"]) && ["dispatch", "historical-session"].includes(r.kind) && [null, "subagent", "task"].includes(r.tool) && (r.agent === null || typeof r.agent === "string" && r.agent.length <= 80) && (r.description === null || typeof r.description === "string" && r.description.length <= 200), "corrupt");
-  requireProgress(r.dispatch === null || keys(r.dispatch, ["messageId", "callId", "at"]) && identifier(r.dispatch.messageId) && identifier(r.dispatch.callId) && integer(r.dispatch.at), "corrupt");
-  requireProgress(r.planContext === null || keys(r.planContext, ["plan", "revision", "observedAt"]) && identifier(r.planContext.plan) && integer(r.planContext.revision) && integer(r.planContext.observedAt), "corrupt");
-  requireProgress(keys(r.ran, ["state", "dispatchState", "startedAt", "endedAt", "updatedAt", "provenance", "eventId", "sequence", "errorType", "interruptionReason"]) && ["pending", "returned", "failed-unconfirmed", "unconfirmed", "historical"].includes(r.ran.dispatchState) && ["dispatch", "native-event", "native-session"].includes(r.ran.provenance) && time(r.ran.startedAt) && time(r.ran.endedAt) && integer(r.ran.updatedAt) && (r.ran.eventId === null || identifier(r.ran.eventId)) && time(r.ran.sequence) && (r.ran.errorType === null || r.ran.errorType === safeErrorType(r.ran.errorType)) && [null, "user", "shutdown", "superseded", "inactivity", "unknown"].includes(r.ran.interruptionReason), "corrupt");
+  requireProgress(r.dispatch === null || keys(r.dispatch, ["messageId", "callId", "at"]) && identifier(r.dispatch.messageId) && identifier(r.dispatch.callId) && integer2(r.dispatch.at), "corrupt");
+  requireProgress(r.planContext === null || keys(r.planContext, ["plan", "revision", "observedAt"]) && identifier(r.planContext.plan) && integer2(r.planContext.revision) && integer2(r.planContext.observedAt), "corrupt");
+  requireProgress(keys(r.ran, ["state", "dispatchState", "startedAt", "endedAt", "updatedAt", "provenance", "eventId", "sequence", "errorType", "interruptionReason"]) && ["pending", "returned", "failed-unconfirmed", "unconfirmed", "historical"].includes(r.ran.dispatchState) && ["dispatch", "native-event", "native-session"].includes(r.ran.provenance) && time(r.ran.startedAt) && time(r.ran.endedAt) && integer2(r.ran.updatedAt) && (r.ran.eventId === null || identifier(r.ran.eventId)) && time(r.ran.sequence) && (r.ran.errorType === null || r.ran.errorType === safeErrorType(r.ran.errorType)) && [null, "user", "shutdown", "superseded", "inactivity", "unknown"].includes(r.ran.interruptionReason), "corrupt");
   if (r.claimed)
     claimValue(r.claimed);
   if (r.accepted)
-    requireProgress(keys(r.accepted, ["plan", "revision", "items", "omittedItems"]) && identifier(r.accepted.plan) && integer(r.accepted.revision) && integer(r.accepted.omittedItems) && Array.isArray(r.accepted.items) && r.accepted.items.length <= 50 && r.accepted.items.every((i) => keys(i, ["id", "status"]) && identifier(i.id) && ["pending", "working", "blocked", "done", "skipped"].includes(i.status)), "corrupt");
+    requireProgress(keys(r.accepted, ["plan", "revision", "items", "omittedItems"]) && identifier(r.accepted.plan) && integer2(r.accepted.revision) && integer2(r.accepted.omittedItems) && Array.isArray(r.accepted.items) && r.accepted.items.length <= 50 && r.accepted.items.every((i) => keys(i, ["id", "status"]) && identifier(i.id) && ["pending", "working", "blocked", "done", "skipped"].includes(i.status)), "corrupt");
   return r;
 }
 function save(db, r, retiredClaim, provenStart, evidence) {
@@ -857,7 +967,8 @@ function capacity(db, parent) {
     const fullParent = parent && Number(db.prepare("SELECT count(*) AS n FROM runs_rows WHERE source=? AND parent=?").get(parent.source, parent.parent).n) >= RUN_LIMITS.parent;
     if (!fullParent && retainedCount(db) < RUN_LIMITS.total)
       return true;
-    const victim = db.prepare(`SELECT id,source,child,payload FROM runs_rows WHERE terminal=1 AND NOT EXISTS(SELECT 1 FROM runs_intents i WHERE i.dispatch=runs_rows.id)
+    const labelled = labelledIntentsInstalled(db) ? "AND NOT EXISTS(SELECT 1 FROM delegation_labels i WHERE i.dispatch=runs_rows.id)" : "";
+    const victim = db.prepare(`SELECT id,source,child,payload FROM runs_rows WHERE terminal=1 AND NOT EXISTS(SELECT 1 FROM runs_intents i WHERE i.dispatch=runs_rows.id) ${labelled}
       AND (child IS NULL OR NOT EXISTS(SELECT 1 FROM runs_rows d WHERE d.source=runs_rows.source AND d.parent=runs_rows.child)
         OR EXISTS(SELECT 1 FROM runs_rows edge WHERE edge.source=runs_rows.source AND edge.parent=runs_rows.parent AND edge.child=runs_rows.child AND edge.id!=runs_rows.id))
       ${fullParent ? "AND source=? AND parent=?" : ""} ORDER BY at,id LIMIT 1`).get(...fullParent ? [parent.source, parent.parent] : []);
@@ -907,17 +1018,32 @@ function captureIdentity(db, actor) {
   if (!participant)
     db.prepare("INSERT INTO sessions VALUES(?,?,?)").run(actor.sourceId, actor.sessionId, JSON.stringify(actor));
 }
-function activeIntent(db, source, parent) {
-  const r = db.prepare("SELECT dispatch,CASE WHEN length(CAST(payload AS BLOB))<=16384 THEN payload END AS payload FROM runs_intents WHERE source=? AND parent=?").get(source, parent);
+function readIntent(r) {
   if (!r)
     return null;
   requireProgress(typeof r.payload === "string", "corrupt");
   return { ...JSON.parse(r.payload), dispatch: r.dispatch };
 }
+function activeIntent(db, source, parent, label) {
+  if (label !== undefined && !labelledIntentsInstalled(db))
+    return null;
+  return readIntent(label === undefined ? db.prepare("SELECT dispatch,CASE WHEN length(CAST(payload AS BLOB))<=16384 THEN payload END AS payload FROM runs_intents WHERE source=? AND parent=?").get(source, parent) : db.prepare("SELECT dispatch,payload FROM delegation_labels WHERE source=? AND parent=? AND label=?").get(source, parent, label));
+}
+function labelledIntentCount(db, source, parent, plan) {
+  if (!labelledIntentsInstalled(db))
+    return 0;
+  return Number((plan === undefined ? db.prepare("SELECT count(*) AS n FROM delegation_labels WHERE source=? AND parent=?").get(source, parent) : db.prepare("SELECT count(*) AS n FROM delegation_labels WHERE source=? AND parent=? AND plan=?").get(source, parent, plan)).n);
+}
+function labelledFenceReason(d, generation, cleanupRev) {
+  if (!integer2(d.generation) || !integer2(d.cleanupRev))
+    return "invalid";
+  return d.cleanupRev !== cleanupRev ? "closed" : d.generation !== generation ? "capture-disabled" : null;
+}
 function intentDisposition(db, i, state, reason, dispatch, receipt) {
   const run = dispatch ? db.prepare("SELECT message,call,child FROM runs_rows WHERE id=? AND source=? AND parent=?").get(dispatch, i.caller.sourceId, i.caller.sessionId) : undefined;
   const declaration = { oid: i.request.oid, coordinatorSessionId: i.caller.sessionId, declaredRevision: i.request.rev, taskIds: [...i.request.assign], dispatch: run ? { tool: "subagent", messageId: String(run.message), callId: String(run.call) } : null };
-  const reply = { plan: i.request.plan, rev: i.request.rev, delegation: { state, memoryOnly: false, lostOnRestart: false, requires: "supported-next-delegation", sourceId: i.caller.sourceId, declaration, ...dispatch ? { dispatchId: dispatch } : {}, ...reason ? { reason } : {}, ...state === "retired" && reason !== "cancelled" ? { recovery: "redeclare-or-link" } : {}, ...receipt ? { receipt, childSessionId: run?.child } : {} } };
+  const fields = { state, memoryOnly: false, lostOnRestart: false, sourceId: i.caller.sourceId, declaration, ...dispatch ? { dispatchId: dispatch } : {}, ...reason ? { reason } : {}, ...state === "retired" && reason !== "cancelled" ? { recovery: "redeclare-or-link" } : {}, ...receipt ? { receipt, childSessionId: run?.child } : {} };
+  const reply = { plan: i.request.plan, rev: i.request.rev, ...i.request.label === undefined ? { delegation: { ...fields, requires: "supported-next-delegation" } } : { labelledDelegation: { ...fields, requires: "matching-labelled-dispatch", label: i.request.label, generation: i.generation, cleanupRev: i.cleanupRev } } };
   db.prepare("UPDATE receipts SET receipt=? WHERE source=? AND plan=? AND oid=?").run(JSON.stringify(reply), i.caller.sourceId, i.request.plan, i.request.oid);
   return reply;
 }
@@ -930,6 +1056,13 @@ class PendingDelegationError extends ProgressError {
 function retireCleanupIntent(db, source, plan) {
   if (runStorageCompatibility(db) !== "absent")
     db.prepare("DELETE FROM runs_intents WHERE source=? AND plan=?").run(source, plan);
+  if (labelledIntentsInstalled(db)) {
+    installLabelledCleanupGuards(db);
+    db.prepare("DELETE FROM delegation_labels WHERE source=? AND plan=?").run(source, plan);
+  }
+}
+function reservationObservation(db, i) {
+  return db.prepare(`SELECT child,message,call,json_extract(payload,'$.ran.dispatchState') AS state FROM runs_rows WHERE id=? AND generation=? AND source=? AND parent=?`).get(i.dispatch, i.generation, i.caller.sourceId, i.caller.sessionId);
 }
 function declareIntent(db, r, actor, validate) {
   const c = runControl(db);
@@ -942,6 +1075,13 @@ function declareIntent(db, r, actor, validate) {
   if (old) {
     requireProgress(old.payload_hash === payloadHash, "operation-reused");
     const receipt = JSON.parse(String(old.receipt));
+    const labelled = receipt.labelledDelegation;
+    if (r.label !== undefined && ["pending", "reserved"].includes(labelled?.state)) {
+      const reason = labelledFenceReason(labelled, c.generation, Number(cleanup?.generation ?? 0));
+      const intent = activeIntent(db, actor.sourceId, actor.sessionId, r.label);
+      if (reason || intent?.request.plan !== r.plan || intent.request.oid !== r.oid)
+        return { ...receipt, labelledDelegation: { ...labelled, state: "retired", reason: reason ?? "missing-proof", recovery: "redeclare-or-link" } };
+    }
     if (cleanup?.state === "visible" && ["pending", "reserved"].includes(receipt.delegation?.state)) {
       const intent = activeIntent(db, actor.sourceId, actor.sessionId);
       if (intent?.request.plan !== r.plan || intent.request.oid !== r.oid)
@@ -950,27 +1090,62 @@ function declareIntent(db, r, actor, validate) {
     return receipt;
   }
   validate();
-  const current = activeIntent(db, actor.sourceId, actor.sessionId);
-  if (r.assign.length && current)
+  if (r.label !== undefined)
+    installLabelledIntents(db);
+  const labelled = labelledIntentsInstalled(db);
+  if (labelled && cleanupInstalled(db))
+    db.exec(`DELETE FROM delegation_labels WHERE EXISTS(SELECT 1 FROM cleanup_state c WHERE c.source=delegation_labels.source AND c.plan=delegation_labels.plan AND c.generation!=delegation_labels.cleanup_rev)`);
+  const current = activeIntent(db, actor.sourceId, actor.sessionId, r.label);
+  if (r.label === undefined ? labelledIntentCount(db, actor.sourceId, actor.sessionId) > 0 : activeIntent(db, actor.sourceId, actor.sessionId))
     throw new PendingDelegationError;
-  else if (current) {
+  if (r.assign.length) {
+    if (current)
+      throw new PendingDelegationError;
+    if (r.label !== undefined && db.prepare(`SELECT 1 FROM delegation_labels i,json_each(i.payload,'$.request.assign') item
+      WHERE i.source=? AND i.plan=? AND item.value IN (SELECT value FROM json_each(?)) LIMIT 1`).get(actor.sourceId, r.plan, JSON.stringify(r.assign)))
+      throw new PendingDelegationError;
+    const count = db.prepare(`SELECT (SELECT count(*) FROM runs_intents)${labelled ? "+(SELECT count(*) FROM delegation_labels)" : ""} AS n`).get().n;
+    requireProgress(Number(count) < RUN_LIMITS.intents, "busy");
+  } else if (current) {
+    if (r.label !== undefined && current.request.plan !== r.plan)
+      throw new PendingDelegationError;
     intentDisposition(db, current, "retired", "cancelled", current.dispatch ?? undefined);
-    db.prepare("DELETE FROM runs_intents WHERE source=? AND parent=?").run(actor.sourceId, actor.sessionId);
+    deleteIntent(db, current);
   }
-  requireProgress(!r.assign.length || Number(db.prepare("SELECT count(*) AS n FROM runs_intents").get().n) < RUN_LIMITS.intents, "busy");
-  const i = { request: r, caller: { sourceId: actor.sourceId, sessionId: actor.sessionId }, generation: c.generation, bindOid: `binding-${randomUUID2()}`, dispatch: null };
+  const i = { request: r, caller: { sourceId: actor.sourceId, sessionId: actor.sessionId }, generation: c.generation, bindOid: `binding-${randomUUID2()}`, dispatch: null, ...r.label === undefined ? {} : { cleanupRev: Number(cleanup?.generation ?? 0) } };
   db.prepare("INSERT INTO receipts VALUES(?,?,?,?,?)").run(actor.sourceId, r.plan, r.oid, payloadHash, "{}");
-  if (r.assign.length)
-    db.prepare("INSERT INTO runs_intents VALUES(?,?,?,?,?,NULL,?)").run(actor.sourceId, actor.sessionId, r.plan, r.oid, c.generation, JSON.stringify(i));
+  if (r.assign.length) {
+    if (r.label === undefined)
+      db.prepare("INSERT INTO runs_intents VALUES(?,?,?,?,?,NULL,?)").run(actor.sourceId, actor.sessionId, r.plan, r.oid, c.generation, JSON.stringify(i));
+    else
+      db.prepare("INSERT INTO delegation_labels VALUES(?,?,?,?,?,?,NULL,?,?)").run(actor.sourceId, actor.sessionId, r.label, r.plan, r.oid, c.generation, i.cleanupRev, JSON.stringify(i));
+  }
   return intentDisposition(db, i, r.assign.length ? "pending" : "retired", r.assign.length ? undefined : "cancelled");
 }
+function reservedById(db, source, parent, dispatch) {
+  const i = activeIntent(db, source, parent);
+  if (i?.dispatch === dispatch)
+    return i;
+  if (!labelledIntentsInstalled(db))
+    return null;
+  const found = readIntent(db.prepare("SELECT dispatch,payload FROM delegation_labels WHERE source=? AND parent=? AND dispatch=?").get(source, parent, dispatch));
+  if (!found)
+    return null;
+  const cleanup = cleanupInstalled(db) ? cleanupState(db, source, found.request.plan) : undefined;
+  return found.cleanupRev === Number(cleanup?.generation ?? 0) ? found : null;
+}
 function reservedIntent(db, k) {
-  const i = activeIntent(db, k.source, k.parent);
-  return i?.dispatch === keyId(k) ? i : null;
+  return reservedById(db, k.source, k.parent, keyId(k));
+}
+function deleteIntent(db, i) {
+  if (i.request.label === undefined)
+    db.prepare("DELETE FROM runs_intents WHERE source=? AND parent=? AND oid=?").run(i.caller.sourceId, i.caller.sessionId, i.request.oid);
+  else
+    db.prepare("DELETE FROM delegation_labels WHERE source=? AND parent=? AND label=? AND oid=?").run(i.caller.sourceId, i.caller.sessionId, i.request.label, i.request.oid);
 }
 function settleIntent(db, i, receipt, reason) {
   intentDisposition(db, i, receipt ? "bound" : "retired", reason, i.dispatch ?? undefined, receipt);
-  db.prepare("DELETE FROM runs_intents WHERE source=? AND parent=? AND dispatch=?").run(i.caller.sourceId, i.caller.sessionId, i.dispatch);
+  deleteIntent(db, i);
 }
 function delegationAssignmentRecovery(db, sourceId, plan, sessionId, a, budget) {
   const current = db.prepare("SELECT length(CAST(snapshot AS BLOB)) AS bytes,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot FROM plans WHERE source=? AND id=?").get(Math.max(0, budget), sourceId, plan);
@@ -998,14 +1173,19 @@ function delegationAssignmentRecovery(db, sourceId, plan, sessionId, a, budget) 
 function delegationRefusals(db, binding, sourceId, sessionId) {
   requireProgress(identifier(sourceId) && identifier(sessionId));
   const result = { sourceId, sessionId, complete: true, refusals: [] };
-  if (!binding.verified || binding.sourceId !== sourceId || db.prepare("SELECT verified FROM sources WHERE id=?").get(sourceId)?.verified !== 1 || !runControl(db).enabled) {
+  if (!binding.verified || binding.sourceId !== sourceId || db.prepare("SELECT verified FROM sources WHERE id=?").get(sourceId)?.verified !== 1) {
+    result.complete = false;
+    return result;
+  }
+  const control = runControl(db);
+  if (!control.enabled) {
     result.complete = false;
     return result;
   }
   const rows = db.prepare("SELECT plan,oid,length(CAST(receipt AS BLOB)) AS bytes,CASE WHEN length(CAST(receipt AS BLOB))<=16384 THEN receipt END AS receipt FROM receipts WHERE source=? ORDER BY rowid DESC LIMIT ?").all(sourceId, DELEGATION_VIEW_LIMITS.receipts + 1);
   result.complete = rows.length <= DELEGATION_VIEW_LIMITS.receipts;
   let bytes = 0;
-  const seen = new Set;
+  const seen = new Set, unreadablePlans = new Set;
   for (const row of rows.slice(0, DELEGATION_VIEW_LIMITS.receipts)) {
     bytes += Number(row.bytes);
     if (bytes > DELEGATION_VIEW_LIMITS.inputBytes) {
@@ -1014,7 +1194,7 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
     }
     if (typeof row.receipt !== "string") {
       result.complete = false;
-      seen.add(String(row.plan));
+      unreadablePlans.add(String(row.plan));
       continue;
     }
     let r;
@@ -1022,40 +1202,51 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
       r = JSON.parse(row.receipt);
     } catch {
       result.complete = false;
-      seen.add(String(row.plan));
+      unreadablePlans.add(String(row.plan));
       continue;
     }
-    const d = r?.delegation;
+    const d = r?.labelledDelegation ?? r?.delegation;
     if (!d)
       continue;
-    if (seen.has(String(row.plan)))
+    const label = r?.labelledDelegation ? d.label : undefined;
+    if (r?.labelledDelegation && !identifier(label)) {
+      result.complete = false;
+      unreadablePlans.add(String(row.plan));
       continue;
-    seen.add(String(row.plan));
+    }
+    const key = label === undefined ? String(row.plan) : JSON.stringify([row.plan, label]);
+    if (seen.has(key) || unreadablePlans.has(String(row.plan)))
+      continue;
     const a = d.declaration;
     if (!a) {
       result.complete = false;
+      seen.add(key);
       continue;
     }
     if (d.sourceId !== sourceId || a.coordinatorSessionId !== sessionId)
       continue;
+    seen.add(key);
     if (!identifier(row.plan) || r.plan !== row.plan || a.oid !== row.oid || !identifier(a.oid) || !Number.isSafeInteger(a.declaredRevision) || a.declaredRevision < 1 || r.rev !== a.declaredRevision || !Array.isArray(a.taskIds) || a.taskIds.length > DELEGATION_VIEW_LIMITS.tasks || !a.taskIds.every(identifier) || new Set(a.taskIds).size !== a.taskIds.length || a.dispatch !== null && (!a.dispatch || a.dispatch.tool !== "subagent" || !identifier(a.dispatch.messageId) || !identifier(a.dispatch.callId))) {
       result.complete = false;
       continue;
     }
-    const cleanup = cleanupInstalled(db) ? String(cleanupState(db, sourceId, r.plan)?.state ?? "") : "";
-    if (["archived", "deleted"].includes(cleanup))
+    const cleanup = cleanupInstalled(db) ? cleanupState(db, sourceId, r.plan) : undefined;
+    if (cleanup?.state === "archived" || cleanup?.state === "deleted")
       continue;
     if (["pending", "reserved"].includes(d.state) && (d.state === "reserved" !== (a.dispatch !== null) || !a.taskIds.length)) {
       result.complete = false;
       continue;
     }
-    const orphaned = ["pending", "reserved"].includes(d.state) && !db.prepare("SELECT 1 FROM runs_intents WHERE source=? AND parent=? AND plan=? AND oid=?").get(sourceId, sessionId, r.plan, row.oid);
-    if (orphaned && cleanup !== "visible") {
+    const pending = ["pending", "reserved"].includes(d.state);
+    const current = pending ? activeIntent(db, sourceId, sessionId, label) : null;
+    const orphaned = pending && (!current || current.request.plan !== r.plan || current.request.oid !== row.oid);
+    const fence = pending && label !== undefined ? labelledFenceReason(d, control.generation, Number(cleanup?.generation ?? 0)) : null;
+    if (fence === "invalid" || orphaned && !fence && label === undefined && cleanup?.state !== "visible") {
       result.complete = false;
       continue;
     }
-    const reason = orphaned ? "closed" : d.reason;
-    if (!orphaned && d.state !== "retired" || reason === "cancelled" || !a.taskIds.length)
+    const reason = fence ?? (orphaned ? label === undefined ? "closed" : "missing-proof" : d.reason);
+    if (!orphaned && !fence && d.state !== "retired" || reason === "cancelled" || !a.taskIds.length)
       continue;
     const recovery = delegationAssignmentRecovery(db, sourceId, r.plan, sessionId, a, DELEGATION_VIEW_LIMITS.inputBytes - bytes);
     bytes += recovery.bytes;
@@ -1068,7 +1259,7 @@ function delegationRefusals(db, binding, sourceId, sessionId) {
       continue;
     }
     const reasons = ["relevant-change", "conflict", "structural-change", "closed", "assignment", "source-unverified", "unverified", "incomplete-proof", "missing-proof", "budget", "dispatch-unconfirmed", "binding", "disabled", "capture-disabled", "not-found", "storage", "corrupt", "schema", "busy"];
-    result.refusals.push({ plan: r.plan, declaration: { oid: a.oid, coordinatorSessionId: sessionId, declaredRevision: a.declaredRevision, taskIds: [...a.taskIds], dispatch: a.dispatch ? { tool: "subagent", messageId: a.dispatch.messageId, callId: a.dispatch.callId } : null }, reason: reasons.includes(reason) ? reason : "unverified", recovery: "redeclare-or-link" });
+    result.refusals.push({ plan: r.plan, ...label === undefined ? {} : { label }, declaration: { oid: a.oid, coordinatorSessionId: sessionId, declaredRevision: a.declaredRevision, taskIds: [...a.taskIds], dispatch: a.dispatch ? { tool: "subagent", messageId: a.dispatch.messageId, callId: a.dispatch.callId } : null }, reason: reasons.includes(reason) ? reason : "unverified", recovery: "redeclare-or-link" });
   }
   return result;
 }
@@ -1151,7 +1342,7 @@ function handoff(db, r, actor, now, epoch = observationEpoch(db)) {
     return { handoff: stagedClaim(String(staged.payload)).claim };
   }
   const runs = db.prepare("SELECT payload FROM runs_rows WHERE source=? AND child=? ORDER BY at DESC LIMIT 2").all(actor.sourceId, actor.sessionId).map((v) => row(v.payload));
-  if (!integer(epoch))
+  if (!integer2(epoch))
     return { error: "invalid" };
   const epochs = observationInterrupted(db, epoch) ? [] : [epoch];
   const current = claimOwners(db, actor.sourceId, actor.sessionId, { oid: r.oid, outcome: r.outcome, summary: r.summary, reportedAt: now, sessionId: actor.sessionId, association: "session-only" }, epochs);
@@ -1193,7 +1384,7 @@ function associatedPlan(db, actor, at) {
 }
 function beforeRun(db, k, actor, tool, input, at, epoch = observationEpoch(db)) {
   validKey(k);
-  requireProgress(integer(at) && integer(epoch));
+  requireProgress(integer2(at) && integer2(epoch));
   const control = runControl(db);
   if (!control.enabled)
     return;
@@ -1205,7 +1396,15 @@ function beforeRun(db, k, actor, tool, input, at, epoch = observationEpoch(db)) 
   if (!capacity(db, k))
     return;
   const i = obj(input) ? input : {};
-  const intent = tool === "subagent" ? activeIntent(db, k.source, k.parent) : null;
+  const label = tool === "subagent" ? dispatchLabel(i.description) : null;
+  let intent = tool === "subagent" ? activeIntent(db, k.source, k.parent) ?? (label === null ? null : activeIntent(db, k.source, k.parent, label)) : null;
+  if (intent?.request.label !== undefined) {
+    const cleanup = cleanupInstalled(db) ? cleanupState(db, k.source, intent.request.plan) : undefined;
+    const replay = db.prepare(`SELECT 1 FROM receipts WHERE source=? AND json_type(receipt,'$.labelledDelegation.dispatchId')='text'
+      AND json_extract(receipt,'$.labelledDelegation.dispatchId')=? LIMIT 1`).get(k.source, id);
+    if (intent.request.label !== label || labelledFenceReason(intent, control.generation, Number(cleanup?.generation ?? 0)) || replay)
+      intent = null;
+  }
   const r = { id, kind: "dispatch", source: k.source, parentSessionId: k.parent, childSessionId: null, tool, agent: metadataString(i.agent, 80), description: metadataString(i.description ?? i.title, 200), dispatch: { messageId: k.message, callId: k.call, at }, planContext: intent && !intent.dispatch ? { plan: intent.request.plan, revision: intent.request.rev, observedAt: at } : associatedPlan(db, actor, at), ran: { state: "unknown", dispatchState: "pending", startedAt: null, endedAt: null, updatedAt: at, provenance: "dispatch", eventId: null, sequence: null, errorType: null, interruptionReason: null }, claimed: null, accepted: null };
   const payload = JSON.stringify({ ...r, _epoch: epoch });
   if (Buffer.byteLength(payload) > RUN_LIMITS.dtoBytes) {
@@ -1214,7 +1413,10 @@ function beforeRun(db, k, actor, tool, input, at, epoch = observationEpoch(db)) 
   }
   db.prepare("INSERT INTO runs_rows VALUES(?,?,?,?,?,?,?,?,?,?)").run(id, k.source, k.parent, null, k.message, k.call, control.generation, 0, at, payload);
   if (intent && !intent.dispatch) {
-    db.prepare("UPDATE runs_intents SET dispatch=? WHERE source=? AND parent=? AND dispatch IS NULL").run(id, k.source, k.parent);
+    if (intent.request.label === undefined)
+      db.prepare("UPDATE runs_intents SET dispatch=? WHERE source=? AND parent=? AND dispatch IS NULL").run(id, k.source, k.parent);
+    else
+      db.prepare("UPDATE delegation_labels SET dispatch=? WHERE source=? AND parent=? AND label=? AND dispatch IS NULL").run(id, k.source, k.parent, intent.request.label);
     intentDisposition(db, intent, "reserved", undefined, id);
   }
   captureIdentity(db, actor);
@@ -1249,7 +1451,7 @@ function adopt(db, r, c) {
   if (r.ran.startedAt === null) {
     const generation = runControl(db).generation;
     const stored = db.prepare("SELECT generation,json_extract(payload,'$._epoch') AS epoch FROM runs_rows WHERE id=?").get(r.id);
-    if (stored?.generation !== generation || !integer(stored.epoch) || !factContinuity([stored.epoch], eventEpochs(c, "start")))
+    if (stored?.generation !== generation || !integer2(stored.epoch) || !factContinuity([stored.epoch], eventEpochs(c, "start")))
       return false;
     const staged = candidate(db, r.source, r.childSessionId);
     if (staged && candidateStarts(staged).some((s) => s.event.sequence < c.start.sequence && s.event.at >= r.dispatch.at && !db.prepare("SELECT 1 FROM runs_rows WHERE source=? AND child=? AND json_extract(payload,'$._startEvent[0]')=? LIMIT 1").get(r.source, r.childSessionId, s.event.id)))
@@ -1439,15 +1641,14 @@ function observeExecution(db, e, epoch = observationEpoch(db)) {
   const control = runControl(db);
   if (!control.enabled)
     return;
-  requireProgress(integer(epoch) && identifier(e.source) && identifier(e.child) && identifier(e.id) && integer(e.sequence) && integer(e.at) && ["running", "succeeded", "failed", "interrupted"].includes(e.state), "invalid");
+  requireProgress(integer2(epoch) && identifier(e.source) && identifier(e.child) && identifier(e.id) && integer2(e.sequence) && integer2(e.at) && ["running", "succeeded", "failed", "interrupted"].includes(e.state), "invalid");
   e = { source: e.source, child: e.child, id: e.id, sequence: e.sequence, at: e.at, state: e.state, errorType: e.state === "failed" ? safeErrorType(e.errorType) : null, interruptionReason: e.state === "interrupted" && ["user", "shutdown", "superseded", "inactivity"].includes(String(e.interruptionReason)) ? e.interruptionReason : e.state === "interrupted" ? "unknown" : null };
   if (e.state === "failed" || e.state === "interrupted") {
     for (const pending of db.prepare("SELECT payload FROM runs_rows WHERE source=? AND parent=? AND child IS NULL AND at<=? AND json_extract(payload,'$.ran.dispatchState')='pending' LIMIT 1024").all(e.source, e.child, e.at)) {
-      const r = row(pending.payload);
+      const r = row(pending.payload), i = reservedById(db, e.source, e.child, r.id);
       r.ran.dispatchState = "unconfirmed";
       save(db, r);
-      const i = activeIntent(db, e.source, e.child);
-      if (i?.dispatch === r.id)
+      if (i)
         settleIntent(db, i, undefined, "parent-execution-ended");
     }
   }
@@ -1675,7 +1876,7 @@ function readRuns(db, binding, r, now = Date.now()) {
   requireProgress(r.view === undefined || r.view === "useful" || r.view === "history");
   requireProgress(r.plan === undefined === (r.cleanupRev === undefined));
   if (r.plan !== undefined) {
-    requireProgress(identifier(r.plan) && integer(r.cleanupRev));
+    requireProgress(identifier(r.plan) && integer2(r.cleanupRev));
     const plan = db.prepare(`SELECT json_extract(snapshot,'$.sessionId') AS owner,
       EXISTS(SELECT 1 FROM json_each(snapshot,'$.links') l WHERE json_extract(l.value,'$.sessionId')=?) AS linked FROM plans WHERE source=? AND id=?`).get(r.root, r.source, r.plan);
     requireProgress(plan, "not-found");
@@ -1720,7 +1921,7 @@ function readRuns(db, binding, r, now = Date.now()) {
     } catch {
       requireProgress(false);
     }
-    requireProgress(obj(c) && Object.keys(c).length === 3 && c.key === identityKey && c.revision === out.revision && integer(c.offset) && c.offset <= RUN_LIMITS.total, "conflict");
+    requireProgress(obj(c) && Object.keys(c).length === 3 && c.key === identityKey && c.revision === out.revision && integer2(c.offset) && c.offset <= RUN_LIMITS.total, "conflict");
     offset = c.offset;
   }
   const rows = db.prepare(`WITH ranked AS (SELECT *,row_number() OVER (PARTITION BY child ORDER BY
@@ -1760,14 +1961,14 @@ function readRuns(db, binding, r, now = Date.now()) {
   return out;
 }
 function dismissLoss(db, binding, r, now = Date.now()) {
-  requireProgress(obj(r) && Object.keys(r).length === 5 && Object.keys(r).every((k) => ["storeId", "binding", "source", "root", "observedLossSequence"].includes(k)) && integer(r.observedLossSequence) && r.observedLossSequence > 0);
+  requireProgress(obj(r) && Object.keys(r).length === 5 && Object.keys(r).every((k) => ["storeId", "binding", "source", "root", "observedLossSequence"].includes(k)) && integer2(r.observedLossSequence) && r.observedLossSequence > 0);
   const m = identity(db, binding, r);
   requireProgress(runFormat(db) === 2, "schema");
   const f = db.prepare("SELECT * FROM runs_format WHERE singleton=1").get();
   const coalesced = r.observedLossSequence <= Number(f.dismissed_loss_sequence);
   if (!coalesced) {
     requireProgress(r.observedLossSequence === f.loss_sequence, "conflict");
-    requireProgress(integer(f.revision) && f.revision < Number.MAX_SAFE_INTEGER, "schema");
+    requireProgress(integer2(f.revision) && f.revision < Number.MAX_SAFE_INTEGER, "schema");
     db.prepare("UPDATE runs_format SET dismissed_loss_sequence=?,revision=revision+1 WHERE singleton=1").run(r.observedLossSequence);
     f.dismissed_loss_sequence = r.observedLossSequence;
     f.revision++;
@@ -1805,7 +2006,7 @@ function recoveryWork(db, j) {
     return { queue: [{ id: j.root, depth: 0 }], seen: [j.root] };
   requireProgress(typeof r.payload === "string", "corrupt");
   const w = JSON.parse(r.payload);
-  requireProgress(Array.isArray(w.queue) && w.queue.length <= RUN_LIMITS.total && Array.isArray(w.seen) && w.seen.length <= RUN_LIMITS.total && w.seen.every(identifier) && w.queue.every((n) => identifier(n.id) && integer(n.depth) && n.depth <= 32 && (n.cursor === undefined || typeof n.cursor === "string" && Buffer.byteLength(n.cursor) <= 4096)), "corrupt");
+  requireProgress((w.incomplete === undefined || typeof w.incomplete === "boolean") && Array.isArray(w.queue) && w.queue.length <= RUN_LIMITS.total && Array.isArray(w.seen) && w.seen.length <= RUN_LIMITS.total && w.seen.every(identifier) && w.queue.every((n) => identifier(n.id) && integer2(n.depth) && n.depth <= 32 && (n.cursor === undefined || typeof n.cursor === "string" && Buffer.byteLength(n.cursor) <= 4096)), "corrupt");
   return w;
 }
 function saveRecoveryWork(db, j, w) {
@@ -1819,7 +2020,7 @@ function saveRecoveryWork(db, j, w) {
 }
 function refreshGapOutcome(db, r, e) {
   const previous = db.prepare("SELECT json_extract(payload,'$._refresh[0]') AS sequence FROM runs_rows WHERE id=?").get(r.id);
-  if (integer(previous?.sequence) && previous.sequence >= e.sequence)
+  if (integer2(previous?.sequence) && previous.sequence >= e.sequence)
     return;
   const marker = JSON.stringify([e.sequence, 1]);
   if (Number(db.prepare("SELECT length(CAST(json_set(payload,'$._refresh',json(?)) AS BLOB)) AS bytes FROM runs_rows WHERE id=?").get(marker, r.id).bytes) > RUN_LIMITS.dtoBytes)
@@ -1863,17 +2064,21 @@ function recoveryMaintenance(db, source, directory, producer, now) {
   }
   db.prepare("INSERT INTO runs_recovery_lease VALUES(?,?,?,?) ON CONFLICT(source,location) DO UPDATE SET producer=excluded.producer,at=excluded.at").run(source, location, producer, now);
 }
-function pendingRecoveryAt(db, source, directory) {
+function pendingRecoveryAt(db, source, directory, after, held) {
   if (!runControl(db).enabled)
     return null;
-  return db.prepare("SELECT root FROM runs_jobs WHERE source=? AND state='pending' AND root IN(SELECT id FROM sessions WHERE source=? AND json_extract(actor,'$.directory')=?) ORDER BY rowid LIMIT 1").get(source, source, directory)?.root ?? null;
+  const row = db.prepare(`SELECT root,request_id,rowid FROM runs_jobs WHERE source=? AND state='pending'
+    AND root IN(SELECT id FROM sessions WHERE source=? AND json_extract(actor,'$.directory')=?)
+    AND root NOT IN(SELECT value FROM json_each(?))
+    ORDER BY (rowid<=?),rowid LIMIT 1`).get(source, source, directory, JSON.stringify(held), after);
+  return row ? { root: String(row.root), requestId: String(row.request_id), position: Number(row.rowid) } : null;
 }
-function claimRecovery(db, source, root) {
+function claimRecovery(db, source, root, requestId) {
   const c = runControl(db);
   if (!c.enabled)
     return null;
   const r = db.prepare("SELECT request_id,generation FROM runs_jobs WHERE source=? AND root=? AND state='pending'").get(source, root);
-  if (!r || r.generation !== c.generation)
+  if (!r || r.generation !== c.generation || requestId !== undefined && requestId !== r.request_id)
     return null;
   const claim = randomUUID2();
   db.prepare("UPDATE runs_jobs SET state='running',claim=? WHERE source=? AND root=?").run(claim, source, root);
@@ -1888,7 +2093,7 @@ function recoveryAlive(db, j) {
 function publishHistory(db, j, s) {
   if (!recoveryAlive(db, j))
     return;
-  requireProgress(identifier(s.id) && identifier(s.parent) && integer(s.createdAt) && integer(s.updatedAt) && (s.idleAt === null || integer(s.idleAt)));
+  requireProgress(identifier(s.id) && identifier(s.parent) && integer2(s.createdAt) && integer2(s.updatedAt) && (s.idleAt === null || integer2(s.idleAt)));
   const recorded = db.prepare("SELECT payload FROM runs_rows WHERE source=? AND child=? AND message IS NOT NULL ORDER BY at DESC LIMIT 2").all(j.source, s.id).map((v) => row(v.payload));
   if (recorded.length) {
     if (s.idleAt === null || s.outcome === null || recorded.some((r) => r.ran.endedAt === s.idleAt && r.ran.state === s.outcome))
@@ -1950,6 +2155,363 @@ function installReceiptIndex(db) {
   receiptIndexInstalled(db);
 }
 
+// shared/task-discovery.ts
+var tasks = "SELECT json_extract(value,'$.id') FROM json_each(NEW.snapshot,'$.items') WHERE json_extract(value,'$.kind')='task'";
+var schema = {
+  task_discovery_origins: `CREATE TABLE task_discovery_origins (source TEXT NOT NULL, plan TEXT NOT NULL, task TEXT NOT NULL, origin TEXT NOT NULL,
+    PRIMARY KEY(source,plan,task), CHECK(task<>origin)) WITHOUT ROWID`,
+  task_discovery_revise: `CREATE TRIGGER task_discovery_revise AFTER UPDATE OF snapshot ON plans
+    WHEN json_extract(OLD.snapshot,'$.structuralRevision') <> json_extract(NEW.snapshot,'$.structuralRevision')
+    BEGIN DELETE FROM task_discovery_origins WHERE source=OLD.source AND plan=OLD.id AND (task NOT IN (${tasks}) OR origin NOT IN (${tasks})); END`,
+  task_discovery_delete: `CREATE TRIGGER task_discovery_delete AFTER DELETE ON plans
+    BEGIN DELETE FROM task_discovery_origins WHERE source=OLD.source AND plan=OLD.id; END`
+};
+function installed(db) {
+  const rows = db.prepare("SELECT name,sql FROM sqlite_master WHERE name GLOB 'task_discovery_*'").all();
+  if (!rows.length)
+    return false;
+  requireProgress(rows.length === Object.keys(schema).length && rows.every((r) => typeof r.name === "string" && Object.hasOwn(schema, r.name) && r.sql === schema[r.name]), "schema");
+  return true;
+}
+function editDiscovery(db, plan, task, origin, remove) {
+  requireProgress(task !== origin && [task, origin].every((id) => plan.items.some((item) => item.kind === "task" && item.id === id)));
+  const exists = installed(db);
+  if (remove) {
+    requireProgress(exists && db.prepare("DELETE FROM task_discovery_origins WHERE source=? AND plan=? AND task=? AND origin=?").run(plan.sourceId, plan.id, task, origin).changes === 1, "not-found");
+    return;
+  }
+  if (!exists)
+    for (const sql of Object.values(schema))
+      db.exec(sql);
+  db.prepare(`INSERT INTO task_discovery_origins (source,plan,task,origin) VALUES(?,?,?,?)
+    ON CONFLICT(source,plan,task) DO UPDATE SET origin=excluded.origin`).run(plan.sourceId, plan.id, task, origin);
+}
+function discoveryOrigins(db, source, plan, ids) {
+  const origins = new Map;
+  if (!ids.length || !installed(db))
+    return origins;
+  const rows = db.prepare("SELECT task,origin FROM task_discovery_origins WHERE source=? AND plan=? AND task IN (SELECT value FROM json_each(?))").all(source, plan, JSON.stringify(ids));
+  for (const row of rows)
+    origins.set(String(row.task), String(row.origin));
+  return origins;
+}
+
+// shared/plan-relation-store.ts
+import { createHash as createHash3 } from "node:crypto";
+
+// shared/dependency-derivation.ts
+var prerequisiteKey = (fact) => fact.kind !== "not-task" && fact.plan ? `${fact.plan}/${fact.id}` : fact.id;
+function singleUnmet(status, facts) {
+  if (status !== "pending")
+    return;
+  let only;
+  for (const fact of facts) {
+    if (fact.kind !== "task")
+      return;
+    if (fact.status === "done")
+      continue;
+    if (only && prerequisiteKey(only) !== prerequisiteKey(fact))
+      return;
+    only = fact;
+  }
+  return only;
+}
+function externalPrerequisite(r) {
+  const key = { id: r.target.item, plan: r.target.plan };
+  return r.observed ? { ...key, kind: "task", status: r.observed.status } : { ...key, kind: "unresolved" };
+}
+
+// shared/plan-relation-store.ts
+var table = "plan_relation_edges";
+var retainedTasks = `SELECT json_extract(value,'$.id') FROM json_each(NEW.snapshot,'$.items')
+  WHERE json_extract(value,'$.kind')='task' AND json_type(value,'$.id')='text'`;
+var definitions4 = {
+  [table]: `CREATE TABLE ${table} (
+    source TEXT NOT NULL, plan TEXT NOT NULL, item TEXT NOT NULL, kind TEXT NOT NULL,
+    target_plan TEXT NOT NULL, target_item TEXT NOT NULL, live INTEGER NOT NULL CHECK(live IN (0,1)),
+    CHECK(plan<>target_plan), PRIMARY KEY(source,plan,kind,item,target_plan,target_item)
+  ) WITHOUT ROWID`,
+  plan_relation_incoming: `CREATE INDEX plan_relation_incoming ON ${table}(source,target_plan,kind,plan,item,target_item) WHERE live=1`,
+  plan_relation_membership: `CREATE TRIGGER plan_relation_membership AFTER UPDATE OF snapshot ON plans
+    WHEN json_extract(OLD.snapshot,'$.structuralRevision') <> json_extract(NEW.snapshot,'$.structuralRevision')
+    BEGIN
+      DELETE FROM ${table} WHERE source=OLD.source AND plan=OLD.id AND item NOT IN (${retainedTasks});
+      UPDATE ${table} SET live=0 WHERE source=OLD.source AND target_plan=OLD.id AND live=1 AND target_item<>'' AND target_item NOT IN (${retainedTasks});
+    END`,
+  plan_relation_deleted: `CREATE TRIGGER plan_relation_deleted AFTER DELETE ON plans BEGIN
+    DELETE FROM ${table} WHERE source=OLD.source AND plan=OLD.id;
+    UPDATE ${table} SET live=0 WHERE source=OLD.source AND target_plan=OLD.id AND live=1;
+  END`
+};
+var normalize2 = (sql) => sql.trim().replace(/\s+/g, " ");
+function installed2(db) {
+  const rows = db.prepare("SELECT name,sql FROM sqlite_master WHERE name GLOB 'plan_relation_*'").all();
+  if (!rows.length)
+    return false;
+  const schema = definitions4;
+  requireProgress(rows.length === Object.keys(schema).length && rows.every((r) => typeof r.name === "string" && Object.hasOwn(schema, r.name) && normalize2(String(r.sql)) === normalize2(schema[r.name])), "schema");
+  return true;
+}
+var unknown = Symbol("unknown relation snapshot");
+var columns = "plan,item,target_plan,target_item,live";
+var target = (r) => ({ plan: r.target_plan, item: r.target_item });
+var dependent = (r) => ({ plan: r.plan, item: r.item });
+var keyOf = (e) => `${e.plan}/${e.item}`;
+
+class RelationGraph {
+  snapshots = new Map;
+  outgoing = new Map;
+  checked = new Set;
+  cleanup;
+  db;
+  source;
+  bytes = RELATION_LIMITS.snapshotBytes;
+  visits = 0;
+  limited = false;
+  constructor(db, source) {
+    this.db = db;
+    this.source = source;
+    this.cleanup = cleanupInstalled(db);
+  }
+  snapshot(plan) {
+    if (this.snapshots.has(plan))
+      return this.snapshots.get(plan);
+    if (this.snapshots.size >= RELATION_LIMITS.plans) {
+      this.limited = true;
+      return unknown;
+    }
+    const raw = this.db.prepare(`SELECT revision,CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot
+      FROM plans WHERE source=? AND id=?`).get(this.bytes, this.source, plan);
+    const state = this.cleanup ? cleanupState(this.db, this.source, plan) : undefined;
+    let snapshot = null;
+    if (raw && state?.state !== "deleted") {
+      snapshot = unknown;
+      if (typeof raw.snapshot === "string") {
+        this.bytes -= Buffer.byteLength(raw.snapshot);
+        try {
+          const p = JSON.parse(raw.snapshot);
+          if (p?.sourceId === this.source && p.id === plan && p.revision === raw.revision && Number.isSafeInteger(p.revision) && p.revision > 0 && ["active", "finished", "cancelled", "failed"].includes(p.lifecycle)) {
+            snapshot = {
+              revision: p.revision,
+              cleanupRev: Number(state?.generation ?? 0),
+              visible: state?.state !== "archived",
+              active: p.lifecycle === "active",
+              owner: p.sessionId,
+              items: new Map(graphItems(p.items).map((i) => [i.id, i]))
+            };
+          }
+        } catch (error) {
+          if (!(error instanceof SyntaxError) && !(error instanceof ProgressError && error.code === "corrupt"))
+            throw error;
+        }
+      }
+      if (snapshot === unknown)
+        this.limited = true;
+    }
+    this.snapshots.set(plan, snapshot);
+    return snapshot;
+  }
+  edges(e) {
+    let cached = this.outgoing.get(e.plan);
+    if (!cached) {
+      cached = new Map;
+      const rows = this.db.prepare(`SELECT ${columns} FROM ${table} WHERE source=? AND plan=? AND kind='requires'
+        ORDER BY item,target_plan,target_item LIMIT ?`).all(this.source, e.plan, RELATION_LIMITS.edges + 1);
+      if (rows.length > RELATION_LIMITS.edges)
+        this.limited = true;
+      for (const row of rows) {
+        const edges = cached.get(row.item) ?? [];
+        edges.push(row);
+        cached.set(row.item, edges);
+      }
+      this.outgoing.set(e.plan, cached);
+    }
+    return cached.get(e.item) ?? [];
+  }
+  observe(e) {
+    const p = this.snapshot(e.plan);
+    if (!p || p === unknown || !p.visible)
+      return null;
+    const i = p.items.get(e.item);
+    return i?.kind === "task" ? { revision: p.revision, cleanupRev: p.cleanupRev, status: i.status } : null;
+  }
+  acyclic(start) {
+    const visiting = new Set;
+    const stack = [{ e: start, exit: false }];
+    while (stack.length) {
+      if (++this.visits > RELATION_LIMITS.visits || this.limited) {
+        this.limited = true;
+        return false;
+      }
+      const { e, exit } = stack.pop();
+      const key = keyOf(e);
+      if (exit) {
+        visiting.delete(key);
+        this.checked.add(key);
+        continue;
+      }
+      if (this.checked.has(key))
+        continue;
+      if (visiting.has(key))
+        return false;
+      const p = this.snapshot(e.plan);
+      if (!p || p === unknown || p.items.get(e.item)?.kind !== "task") {
+        this.limited = true;
+        return false;
+      }
+      visiting.add(key);
+      stack.push({ e, exit: true });
+      for (const id of p.items.get(e.item).dependencies)
+        stack.push({ e: { plan: e.plan, item: id }, exit: false });
+      for (const edge of this.edges(e))
+        if (edge.live)
+          stack.push({ e: target(edge), exit: false });
+    }
+    return true;
+  }
+  unlocks(edge) {
+    const p = this.snapshot(edge.plan);
+    if (!p || p === unknown || !p.visible || !p.active)
+      return false;
+    const i = p.items.get(edge.item);
+    if (i?.kind !== "task" || i.status !== "pending")
+      return false;
+    const facts = i.dependencies.map((id) => {
+      const task = p.items.get(id);
+      return { kind: "task", id, status: task.status };
+    });
+    for (const r of this.edges(dependent(edge)))
+      facts.push(externalPrerequisite({ item: r.item, target: target(r), observed: r.live ? this.observe(target(r)) : null }));
+    const only = singleUnmet(i.status, facts);
+    return only?.kind === "task" && only.id === edge.target_item && only.plan === edge.target_plan;
+  }
+}
+function editPlanRelation(db, local, r, child) {
+  const link = r.relation;
+  if (link.kind === "discovered-from")
+    return editDiscovery(db, local, r.item, link.item, r.action === "remove");
+  requireProgress(local.items.some((i) => i.id === r.item && i.kind === "task"));
+  const values = [local.sourceId, local.id, link.kind, r.item, link.plan, link.kind === "requires" ? link.item : ""];
+  const hasStorage = installed2(db);
+  if (r.action === "remove") {
+    requireProgress(hasStorage && db.prepare(`DELETE FROM ${table} WHERE source=? AND plan=? AND kind=? AND item=? AND target_plan=? AND target_item=?`).run(...values).changes === 1, "not-found");
+    return;
+  }
+  if (!hasStorage)
+    for (const sql of Object.values(definitions4))
+      db.exec(sql);
+  const graph = new RelationGraph(db, local.sourceId);
+  const p = graph.snapshot(link.plan);
+  requireProgress(p !== unknown && (!p || p.visible), "conflict");
+  let live;
+  if (link.kind === "child-plan") {
+    requireProgress(p && p.revision === link.targetRev, "conflict");
+    requireProgress(identifier(p.owner) && (p.owner === local.sessionId || child?.sessionId === p.owner && child.sourceId === local.sourceId && child.verifiedSource && child.ancestry?.includes(local.sessionId)), "assignment");
+    const occupied = db.prepare(`SELECT 1 FROM ${table} WHERE source=? AND plan=? AND kind='child-plan' AND item=? AND target_plan<>? LIMIT 1`);
+    const incoming = db.prepare(`SELECT 1 FROM ${table} WHERE source=? AND target_plan=? AND kind='child-plan' AND live=1 LIMIT 1`);
+    const outgoing = db.prepare(`SELECT 1 FROM ${table} WHERE source=? AND plan=? AND kind='child-plan' AND live=1 LIMIT 1`);
+    requireProgress(!occupied.get(local.sourceId, local.id, r.item, link.plan) && !incoming.get(local.sourceId, local.id) && !outgoing.get(local.sourceId, link.plan), "invalid");
+    live = true;
+  } else {
+    live = p?.items.get(link.item)?.kind === "task";
+    requireProgress(link.targetRev === (live ? p.revision : 0), "conflict");
+  }
+  db.prepare(`INSERT INTO ${table}(source,plan,kind,item,target_plan,target_item,live) VALUES(?,?,?,?,?,?,?)
+    ON CONFLICT(source,plan,kind,item,target_plan,target_item) DO UPDATE SET live=excluded.live`).run(...values, Number(live));
+  const count = db.prepare(`SELECT count(*) AS n FROM (SELECT 1 FROM ${table} WHERE source=? AND plan=? AND kind=? LIMIT ?)`).get(local.sourceId, local.id, link.kind, RELATION_LIMITS.edges + 1);
+  requireProgress(Number(count?.n) <= RELATION_LIMITS.edges, "invalid");
+  if (live && link.kind === "requires")
+    requireProgress(graph.acyclic({ plan: local.id, item: r.item }), "invalid");
+}
+function childObserver(db, source) {
+  const graph = new RelationGraph(db, source);
+  const facts = new Map;
+  return (plan, live) => {
+    if (!live)
+      return null;
+    if (!facts.has(plan)) {
+      const p = graph.snapshot(plan);
+      if (p && p !== unknown && p.visible) {
+        const items = [...p.items.values()];
+        const { done, total } = countItems(items);
+        facts.set(plan, {
+          revision: p.revision,
+          cleanupRev: p.cleanupRev,
+          done,
+          total,
+          blocked: p.active && items.some((i) => i.kind === "task" && i.status === "blocked")
+        });
+      } else
+        facts.set(plan, null);
+    }
+    return facts.get(plan) ?? null;
+  };
+}
+function readChildTasks(db, source, plan) {
+  const outgoing = db.prepare(`SELECT ${columns} FROM ${table} WHERE source=? AND plan=? AND kind='child-plan'
+    ORDER BY item,target_plan LIMIT ?`);
+  const edges = outgoing.all(source, plan, RELATION_LIMITS.edges + 1);
+  if (!edges.length)
+    return;
+  const observe = childObserver(db, source);
+  const rows = edges.slice(0, RELATION_LIMITS.edges).map((e) => ({ plan: e.target_plan, item: e.item, observed: observe(e.target_plan, e.live === 1) }));
+  return { coverage: edges.length <= RELATION_LIMITS.edges && rows.every((r) => r.observed !== null) ? "complete" : "partial", rows };
+}
+function childPlanRollups(db, source) {
+  if (!installed2(db))
+    return () => {
+      return;
+    };
+  const observe = childObserver(db, source);
+  const targets = db.prepare(`SELECT target_plan, max(live) AS live FROM ${table} WHERE source=? AND plan=? AND kind='child-plan'
+    GROUP BY target_plan ORDER BY target_plan LIMIT ?`);
+  return (plan) => {
+    const rows = targets.all(source, plan, RELATION_LIMITS.plans + 1);
+    if (!rows.length)
+      return;
+    const plans = rows.slice(0, RELATION_LIMITS.plans).map((r) => ({ plan: r.target_plan, observed: observe(r.target_plan, r.live === 1) }));
+    return { coverage: rows.length <= RELATION_LIMITS.plans && plans.every((r) => r.observed !== null) ? "complete" : "partial", plans };
+  };
+}
+function projectPlanRelations(db, pin) {
+  const { source, plan } = pin;
+  const requires = [], requiredBy = [];
+  let coverage = "complete";
+  let children;
+  if (installed2(db)) {
+    children = readChildTasks(db, source, plan);
+    const read = (column, live) => db.prepare(`SELECT ${columns} FROM ${table}
+      WHERE source=? AND ${column}=? AND kind='requires' ${live} ORDER BY plan,item,target_plan,target_item LIMIT ?`).all(source, plan, RELATION_LIMITS.edges + 1);
+    const outgoing = read("plan", ""), incoming = read("target_plan", "AND live=1");
+    const graph = new RelationGraph(db, source);
+    let valid = outgoing.length <= RELATION_LIMITS.edges && incoming.length <= RELATION_LIMITS.edges;
+    for (const r of outgoing.slice(0, RELATION_LIMITS.edges)) {
+      const observed = r.live ? graph.observe(target(r)) : null;
+      const sound = !r.live || graph.acyclic(dependent(r));
+      valid &&= sound;
+      requires.push({ item: r.item, target: target(r), observed: sound ? observed : null });
+    }
+    for (const r of incoming.slice(0, RELATION_LIMITS.edges)) {
+      const observed = graph.observe(dependent(r));
+      const sound = graph.acyclic(dependent(r));
+      valid &&= sound;
+      requiredBy.push({
+        item: r.target_item,
+        dependent: dependent(r),
+        observed: sound ? observed : null,
+        unlocks: sound && observed !== null && graph.observe(target(r)) !== null && graph.unlocks(r)
+      });
+    }
+    if (!valid || graph.limited) {
+      coverage = "partial";
+      for (const r of requiredBy)
+        r.unlocks = false;
+    }
+  }
+  const facts = { version: PLAN_RELATIONS, ...pin, coverage, requires, requiredBy, ...children ? { children } : {} };
+  return { ...facts, token: createHash3("sha256").update(JSON.stringify(facts)).digest("hex") };
+}
+
 // shared/assignment-binding.ts
 function currentBinding(value, plan, itemId) {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -1961,7 +2523,7 @@ function currentBinding(value, plan, itemId) {
 }
 
 // shared/delegation-validation.ts
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 
 // shared/change-digest.ts
 var DIGEST_LIMITS = { snapshots: 128, bytes: 8 * 1024 * 1024, tasks: 50, references: 4, responseBytes: 256 * 1024 };
@@ -1969,9 +2531,9 @@ function emptyEvents() {
   return { added: 0, removed: 0, revised: 0, completed: 0, reopened: 0, blocked: 0, unblocked: 0, skipped: 0, unskipped: 0 };
 }
 var facts = (i) => ({ title: i.title, status: i.status, parentId: i.parentId ?? null, dependencies: [...new Set(i.dependencies ?? [])].sort() });
-var tasks = (p) => new Map(p.items.filter((i) => i.kind === "task").map((i) => [i.id, i]));
+var tasks2 = (p) => new Map(p.items.filter((i) => i.kind === "task").map((i) => [i.id, i]));
 function compareTasks(before, after) {
-  const a = tasks(before), b = tasks(after), changes = [];
+  const a = tasks2(before), b = tasks2(after), changes = [];
   for (const id of [...new Set([...a.keys(), ...b.keys()])].sort()) {
     const old = a.get(id), next = b.get(id), facets = [];
     if (!old) {
@@ -2004,7 +2566,7 @@ function compareTasks(before, after) {
 }
 function endpointCounts(before, after) {
   const scope = { addedCounted: 0, removedCounted: 0, skipped: 0, unskipped: 0, addedDone: 0, removedDone: 0, completed: 0, reopened: 0 };
-  const a = tasks(before), b = tasks(after);
+  const a = tasks2(before), b = tasks2(after);
   for (const id of new Set([...a.keys(), ...b.keys()])) {
     const old = a.get(id), next = b.get(id);
     if (!old) {
@@ -2062,39 +2624,11 @@ function validateDigestSnapshot(value, source, plan, revision) {
     const p = value;
     if (!p || p.id !== plan || p.sourceId !== source || p.revision !== revision || !Number.isSafeInteger(revision) || revision < 1 || !Number.isSafeInteger(p.structuralRevision) || p.structuralRevision < 1 || p.structuralRevision > revision || !["active", "finished", "cancelled", "failed"].includes(p.lifecycle) || typeof p.reportedAt !== "string" || !Number.isFinite(Date.parse(p.reportedAt)) || new Date(p.reportedAt).toISOString() !== p.reportedAt || !Array.isArray(p.items) || p.items.length > LIMITS.planItems)
       return null;
-    const byId = new Map;
     for (const i of p.items) {
-      if (!i || !identifier(i.id) || byId.has(i.id) || typeof i.title !== "string" || !i.title.trim() || i.title.length > 512 || !["task", "group"].includes(i.kind) || !["pending", "working", "blocked", "done", "skipped"].includes(i.status) || i.parentId !== undefined && !identifier(i.parentId) || i.dependencies !== undefined && (!Array.isArray(i.dependencies) || i.dependencies.length > 16 || !i.dependencies.every(identifier)))
+      if (!i || !identifier(i.id) || typeof i.title !== "string" || !i.title.trim() || i.title.length > 512 || !["task", "group"].includes(i.kind) || !["pending", "working", "blocked", "done", "skipped"].includes(i.status) || i.parentId !== undefined && !identifier(i.parentId) || i.dependencies !== undefined && (!Array.isArray(i.dependencies) || i.dependencies.length > 16 || !i.dependencies.every(identifier)))
         return null;
-      byId.set(i.id, i);
     }
-    for (const i of p.items) {
-      if (i.parentId !== undefined && byId.get(i.parentId)?.kind !== "group" || (i.dependencies ?? []).some((id) => id === i.id || byId.get(id)?.kind !== "task"))
-        return null;
-      const seen = new Set([i.id]);
-      let parent = i.parentId;
-      while (parent) {
-        if (seen.has(parent))
-          return null;
-        seen.add(parent);
-        parent = byId.get(parent)?.parentId;
-      }
-    }
-    const visiting = new Set, visited = new Set;
-    const visit = (id) => {
-      if (visited.has(id))
-        return true;
-      if (visiting.has(id))
-        return false;
-      visiting.add(id);
-      for (const dep of byId.get(id)?.dependencies ?? [])
-        if (!visit(dep))
-          return false;
-      visiting.delete(id);
-      visited.add(id);
-      return true;
-    };
-    if (!p.items.every((i) => visit(i.id)))
+    if (!validItemGraph(p.items))
       return null;
     return { id: p.id, sourceId: p.sourceId, revision, structuralRevision: p.structuralRevision, lifecycle: p.lifecycle, reportedAt: p.reportedAt, items: p.items.map((i) => ({ id: i.id, title: i.title, kind: i.kind, status: i.status, ...i.parentId !== undefined ? { parentId: i.parentId } : {}, ...i.dependencies ? { dependencies: [...i.dependencies] } : {} })) };
   } catch {
@@ -2191,11 +2725,11 @@ function disjointLink(previous, next, c, assigned) {
     requireProgress(taskFacts(expected, next) === taskFacts(b, next), "conflict");
   }
 }
-function delegationRevision(db, binding, intent) {
+function delegationRevision(db, binding, intent, budget) {
   const r = parseRequest(intent.request), source = intent.caller.sourceId, owner = intent.caller.sessionId;
   requireProgress(r.op === "delegate" && r.assign.length > 0 && identifier(source) && identifier(owner), "conflict");
   const receipt = db.prepare("SELECT payload_hash FROM receipts WHERE source=? AND plan=? AND oid=?").get(source, r.plan, r.oid);
-  requireProgress(receipt?.payload_hash === createHash3("sha256").update(canonical([r, source, owner])).digest("hex"), "conflict");
+  requireProgress(receipt?.payload_hash === createHash4("sha256").update(canonical([r, source, owner])).digest("hex"), "conflict");
   requireProgress(binding.verified && binding.sourceId === source && db.prepare("SELECT verified FROM sources WHERE id=?").get(source)?.verified === 1, "source-unverified");
   const control = runControl(db);
   requireProgress(control.enabled && control.generation === intent.generation, "disabled");
@@ -2206,6 +2740,10 @@ function delegationRevision(db, binding, intent) {
   const admit = (text) => {
     requireProgress(typeof text === "string", "conflict");
     bytes += Buffer.byteLength(text);
+    if (budget) {
+      budget.remaining -= Buffer.byteLength(text);
+      requireProgress(budget.remaining >= 0, "busy");
+    }
     requireProgress(bytes <= DELEGATION_PROOF_LIMITS.bytes, "conflict");
     try {
       return JSON.parse(text);
@@ -2259,14 +2797,14 @@ function delegationRevision(db, binding, intent) {
 // shared/user-cancel.ts
 var PLAN_USER_CANCEL_MAX_BYTES = 16384;
 var USER_CANCEL_ACTOR = { kind: "user", action: "cancel" };
-var record = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-var integer2 = (v, min) => typeof v === "number" && Number.isSafeInteger(v) && v >= min;
+var record2 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+var integer3 = (v, min) => typeof v === "number" && Number.isSafeInteger(v) && v >= min;
 function parseUserCancel(v) {
-  requireProgress(record(v) && Object.keys(v).length === 8);
+  requireProgress(record2(v) && Object.keys(v).length === 8);
   const { storeId, binding, source, plan, rev, cleanupRev, oid, confirmed } = v;
   requireProgress(identifier(storeId) && identifier(source) && identifier(plan) && identifier(oid));
-  requireProgress(integer2(rev, 1) && integer2(cleanupRev, 0) && confirmed === true);
-  requireProgress(record(binding) && Object.keys(binding).length === 2);
+  requireProgress(integer3(rev, 1) && integer3(cleanupRev, 0) && confirmed === true);
+  requireProgress(record2(binding) && Object.keys(binding).length === 2);
   const { sourceId, verified } = binding;
   requireProgress((sourceId === null || identifier(sourceId)) && typeof verified === "boolean");
   return { storeId, binding: { sourceId, verified }, source, plan, rev, cleanupRev, oid, confirmed };
@@ -2410,11 +2948,11 @@ function compareCaptureText(before, after) {
 }
 
 // shared/document-captures.ts
-var integer3 = (v, min = 0) => Number.isSafeInteger(v) && Number(v) >= min;
+var integer4 = (v, min = 0) => Number.isSafeInteger(v) && Number(v) >= min;
 var same = (a, b) => a.sourceId === b.sourceId && a.verified === b.verified;
 var validTime = (v) => typeof v === "string" && v.length <= 40 && Number.isFinite(Date.parse(v));
 function head(db, binding, r) {
-  requireProgress(identifier(r.storeId) && identifier(r.source) && identifier(r.plan) && integer3(r.cleanupRev));
+  requireProgress(identifier(r.storeId) && identifier(r.source) && identifier(r.plan) && integer4(r.cleanupRev));
   requireProgress(r.binding && same(binding, r.binding), "conflict");
   const meta = db.prepare("SELECT CASE WHEN length(store_id)<=80 THEN store_id END AS store_id,enabled FROM meta WHERE singleton=1").get();
   requireProgress(meta.store_id === r.storeId, "conflict");
@@ -2426,7 +2964,7 @@ function head(db, binding, r) {
       CASE WHEN length(CAST(json_extract(snapshot,'$.document') AS BLOB))<=32768 THEN json_extract(snapshot,'$.document') END
     END AS document FROM plans WHERE source=? AND id=?`).get(CAPTURE_LIMITS.snapshotBytes, CAPTURE_LIMITS.snapshotBytes, CAPTURE_LIMITS.snapshotBytes, CAPTURE_LIMITS.snapshotBytes, r.source, r.plan);
   requireProgress(row, "not-found");
-  requireProgress(integer3(row.revision, 1) && Number(row.bytes) <= CAPTURE_LIMITS.snapshotBytes, "corrupt");
+  requireProgress(integer4(row.revision, 1) && Number(row.bytes) <= CAPTURE_LIMITS.snapshotBytes, "corrupt");
   requireProgress(row.snapshot_id === r.plan && row.snapshot_source === r.source && row.snapshot_revision === row.revision, "corrupt");
   const cleanup = (cleanupInstalled(db) ? cleanupState(db, r.source, r.plan) : undefined) ?? { generation: 0, state: "visible" };
   requireProgress(Number(cleanup.generation) === r.cleanupRev && cleanup.state !== "deleted", "conflict");
@@ -2440,7 +2978,7 @@ function head(db, binding, r) {
   requireProgress(doc && typeof doc === "object" && !Array.isArray(doc) && ["unbound", "captured", "denied", "missing", "moved", "oversized", "non-text", "unavailable", "changed-during-read"].includes(String(doc.state)) && typeof doc.checklistSynchronized === "boolean", "corrupt");
   for (const key of ["path", "canonicalPath"])
     requireProgress(doc[key] === undefined || typeof doc[key] === "string" && doc[key].length <= 4096, "corrupt");
-  requireProgress(doc.captureId === undefined || integer3(doc.captureId, 1), "corrupt");
+  requireProgress(doc.captureId === undefined || integer4(doc.captureId, 1), "corrupt");
   requireProgress(doc.checkedAt === undefined || validTime(doc.checkedAt), "corrupt");
   return {
     identity: { ...r, binding: { ...binding }, protocolVersion: 2, schemaVersion: 2, documentCaptureComparison: 1, sourceBinding: { ...binding } },
@@ -2454,7 +2992,7 @@ var projection = `id, revision,
  CASE WHEN length(CAST(captured_at AS BLOB))<=40 THEN captured_at END AS captured_at,
  CASE WHEN length(CAST(canonical_path AS BLOB))<=16384 THEN substr(canonical_path,1,4097) END AS canonical_path`;
 function entry(row) {
-  requireProgress(integer3(row.id, 1) && integer3(row.revision, 1) && identifier(row.source) && identifier(row.plan) && typeof row.hash === "string" && /^[a-f0-9]{64}$/.test(row.hash) && validTime(row.captured_at) && typeof row.canonical_path === "string" && row.canonical_path.length <= 4096 && !row.canonical_path.includes("\x00"), "corrupt");
+  requireProgress(integer4(row.id, 1) && integer4(row.revision, 1) && identifier(row.source) && identifier(row.plan) && typeof row.hash === "string" && /^[a-f0-9]{64}$/.test(row.hash) && validTime(row.captured_at) && typeof row.canonical_path === "string" && row.canonical_path.length <= 4096 && !row.canonical_path.includes("\x00"), "corrupt");
   return { id: row.id, revision: row.revision, hash: row.hash, capturedAt: row.captured_at, path: row.canonical_path };
 }
 function decodeCursor(raw, r) {
@@ -2465,7 +3003,7 @@ function decodeCursor(raw, r) {
   } catch {
     requireProgress(false);
   }
-  requireProgress(c && typeof c === "object" && Object.keys(c).length === 4 && integer3(c.ceiling) && c.ceiling < Number.MAX_SAFE_INTEGER && integer3(c.revision, 1) && integer3(c.before, 1) && c.before <= c.ceiling + 1);
+  requireProgress(c && typeof c === "object" && Object.keys(c).length === 4 && integer4(c.ceiling) && c.ceiling < Number.MAX_SAFE_INTEGER && integer4(c.revision, 1) && integer4(c.before, 1) && c.before <= c.ceiling + 1);
   const i = c.identity;
   requireProgress(i && i.storeId === r.storeId && i.source === r.source && i.plan === r.plan && i.cleanupRev === r.cleanupRev && i.binding && same(i.binding, r.binding), "conflict");
   return { identity: r, ceiling: c.ceiling, revision: c.revision, before: c.before };
@@ -2473,7 +3011,7 @@ function decodeCursor(raw, r) {
 function captureIndex(db, binding, r, cursor) {
   const h = head(db, binding, r);
   const max = Number(db.prepare("SELECT coalesce(max(id),0) AS id FROM captures").get().id);
-  requireProgress(integer3(max) && max < Number.MAX_SAFE_INTEGER, "corrupt");
+  requireProgress(integer4(max) && max < Number.MAX_SAFE_INTEGER, "corrupt");
   const c = cursor !== undefined ? decodeCursor(cursor, r) : { identity: r, ceiling: max, revision: h.current.revision, before: max + 1 };
   requireProgress(c.revision <= h.current.revision, "conflict");
   const rows = db.prepare(`SELECT ${projection} FROM captures WHERE id<? AND id<=? ORDER BY id DESC LIMIT ?`).all(c.before, c.ceiling, CAPTURE_LIMITS.rows);
@@ -2505,7 +3043,7 @@ function captureIndex(db, binding, r, cursor) {
   return out;
 }
 function captureComparison(db, binding, r, before, after) {
-  requireProgress(integer3(before, 1) && integer3(after, 1) && before <= after);
+  requireProgress(integer4(before, 1) && integer4(after, 1) && before <= after);
   const h = head(db, binding, r);
   const read = (id) => {
     const row = db.prepare(`SELECT ${projection},length(CAST(text AS BLOB)) AS bytes FROM captures WHERE id=? AND source=? AND plan=?`).get(id, r.source, r.plan);
@@ -2526,26 +3064,26 @@ function captureComparison(db, binding, r, before, after) {
 }
 
 // shared/store.ts
-import { randomUUID as randomUUID3, createHash as createHash5 } from "node:crypto";
-import { existsSync as existsSync3, lstatSync as lstatSync4, openSync as openSync3, readSync, closeSync as closeSync3, realpathSync as realpathSync4, chmodSync, fstatSync, fsyncSync as fsyncSync2 } from "node:fs";
+import { randomUUID as randomUUID3, createHash as createHash6, createHmac, randomBytes } from "node:crypto";
+import { lstatSync as lstatSync4, openSync as openSync3, readSync, closeSync as closeSync3, realpathSync as realpathSync4, chmodSync, fstatSync, fsyncSync as fsyncSync2 } from "node:fs";
 import path4 from "node:path";
 
 // shared/plan-task-search.ts
-import { createHash as createHash4 } from "node:crypto";
-var normalize = (s) => s.normalize("NFC").toLowerCase().normalize("NFC");
+import { createHash as createHash5 } from "node:crypto";
+var normalize3 = (s) => s.normalize("NFC").toLowerCase().normalize("NFC");
 function searchTokens(q) {
   requireProgress(typeof q === "string" && Array.from(q).length <= SEARCH_LIMITS.queryPoints && !q.includes("\x00"));
   const tokens = queryTokens(q);
   requireProgress(tokens.length <= SEARCH_LIMITS.tokens);
   return tokens;
 }
-var queryTokens = (q) => normalize(q).trim().split(/\s+/u).filter(Boolean);
+var queryTokens = (q) => normalize3(q).trim().split(/\s+/u).filter(Boolean);
 function searchMatches(tokens, title, id) {
-  const t = normalize(title), key = normalize(id);
+  const t = normalize3(title), key = normalize3(id);
   return tokens.every((word) => t.includes(word) || key.includes(word));
 }
 var safe = (n, min = 0) => Number.isSafeInteger(n) && Number(n) >= min;
-var hash2 = (v) => createHash4("sha256").update(JSON.stringify(v)).digest("hex");
+var hash2 = (v) => createHash5("sha256").update(JSON.stringify(v)).digest("hex");
 var fields = (v, keys) => Object.keys(v).length === keys.length && Object.keys(v).every((k) => keys.includes(k));
 function parseCursor(text) {
   requireProgress(typeof text === "string" && Buffer.byteLength(text) <= SEARCH_LIMITS.cursorBytes && /^[A-Za-z0-9_-]+$/.test(text));
@@ -2860,8 +3398,9 @@ function resumeSelection(db, binding, r, now = () => performance.now()) {
 
 // shared/store.ts
 function digest(value) {
-  return createHash5("sha256").update(value).digest("hex");
+  return createHash6("sha256").update(value).digest("hex");
 }
+var taskCursorKey = randomBytes(32);
 var userCancelActor = JSON.stringify(USER_CANCEL_ACTOR);
 function activityTime(value) {
   return typeof value === "string" && value.length === 24 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
@@ -2901,10 +3440,63 @@ CREATE TABLE contributions(source TEXT NOT NULL, plan TEXT NOT NULL, revision IN
 PRAGMA user_version=2;`;
 var freshStoreToken = Symbol("fresh-store-initialization");
 var storeObject = (s) => [s.dev, s.ino, s.birthtimeNs].join(":");
+function needsStoreObject(stat, directory) {
+  requireProgress((directory ? stat.isDirectory() : stat.isFile() && stat.nlink === 1n) && (!windows || stat.ino !== 0n) && (windows || stat.uid === BigInt(process.getuid?.() ?? -1) && (stat.mode & 0o777n) === (directory ? 0o700n : 0o600n)), "binding");
+}
+function windowsStoreIdentity(file, stat, optional = false) {
+  const canonical = windowsPath(file, optional);
+  if (optional || canonical !== file) {
+    const fresh = lstatSync4(canonical, { bigint: true });
+    if (optional)
+      needsStoreObject(fresh, false);
+    requireProgress(storeObject(fresh) === storeObject(stat), "binding");
+  }
+}
+function admitStoreFilesystem(file, allowMissing = false) {
+  try {
+    if (windows)
+      file = windowsPath(file, true);
+    requireProgress(path4.isAbsolute(file), "binding");
+    const directory = path4.dirname(file), parent = lstatSync4(directory, { bigint: true });
+    needsStoreObject(parent, true);
+    if (windows)
+      windowsStoreIdentity(directory, parent);
+    else
+      requireProgress(realpathSync4(directory) === directory, "binding");
+    const database = lstatSync4(file, { bigint: true, throwIfNoEntry: false });
+    requireProgress(database || allowMissing, "not-found");
+    for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+      const sidecar = file + suffix, stat = lstatSync4(sidecar, { bigint: true, throwIfNoEntry: false });
+      if (!stat)
+        continue;
+      needsStoreObject(stat, false);
+      if (windows)
+        withOptionalSqliteSidecar(file, sidecar, () => windowsStoreIdentity(sidecar, stat, true), () => windowsStoreIdentity(directory, parent));
+    }
+    if (!database)
+      return { file, identity: null };
+    needsStoreObject(database, false);
+    const identity = storeObject(database);
+    const fd = openSync3(file, "r"), head = Buffer.alloc(16);
+    try {
+      const opened = fstatSync(fd, { bigint: true });
+      needsStoreObject(opened, false);
+      requireProgress(storeObject(opened) === identity, "binding");
+      readSync(fd, head, 0, head.length, 0);
+    } finally {
+      closeSync3(fd);
+    }
+    requireProgress(head.toString("binary") === "SQLite format 3\x00", "corrupt");
+    return { file, identity: `${storeObject(parent)}/${identity}` };
+  } catch (e) {
+    throw e instanceof PlatformError ? e : storageError(e);
+  }
+}
 
 class Store {
   db;
   file;
+  filesystemIdentity = null;
   readOnly;
   readBinding = { sourceId: null, verified: false };
   constructor(file, options = {}, fresh) {
@@ -2914,32 +3506,16 @@ class Store {
       if (fresh) {
         requirePlatformWriteBoundary();
         requireProgress(fresh.token === freshStoreToken && storeObject(lstatSync4(file, { bigint: true })) === fresh.object, "binding");
+        const directory = path4.dirname(file);
+        needsStoreObject(lstatSync4(directory, { bigint: true }), true);
+        if (!windows)
+          requireProgress(realpathSync4(directory) === directory, "binding");
+      } else {
+        const admission = admitStoreFilesystem(file, options.create === true && !options.readOnly);
+        this.file = file = admission.file;
+        this.filesystemIdentity = admission.identity;
       }
-      if (windows && !fresh) {
-        file = windowsPath(file, true);
-        this.file = file;
-      }
-      requireProgress(path4.isAbsolute(file), "binding");
-      const parent = lstatSync4(path4.dirname(file));
-      requireProgress(parent.isDirectory() && !parent.isSymbolicLink() && (windows ? !!fresh || sameWindowsDirectory(windowsPath(path4.dirname(file)), path4.dirname(file)) : parent.uid === process.getuid?.() && realpathSync4(path4.dirname(file)) === path4.dirname(file) && (parent.mode & 511) === 448), "binding");
-      const existed = existsSync3(file);
-      requireProgress(existed || options.create && !options.readOnly, "not-found");
-      if (windows && !fresh) {
-        const secured = [path4.dirname(file), file, ...["-journal", "-wal", "-shm"].map((s) => file + s)].filter(existsSync3);
-        requireProgress(windowsPaths(secured).every((v, i) => sameWindowsObject(v, secured[i])) && privatePaths(secured), "binding");
-      }
-      if (existed && !fresh) {
-        const stat = lstatSync4(file);
-        requireProgress(stat.isFile() && !stat.isSymbolicLink() && (windows || stat.uid === process.getuid?.() && (stat.mode & 511) === 384), "binding");
-        const fd = openSync3(file, "r");
-        const head = Buffer.alloc(16);
-        try {
-          readSync(fd, head, 0, 16, 0);
-        } finally {
-          closeSync3(fd);
-        }
-        requireProgress(head.toString("binary") === "SQLite format 3\x00", "corrupt");
-      }
+      const existed = !!fresh || this.filesystemIdentity !== null;
       this.db = new DatabaseSync2(file, { readOnly: options.readOnly ?? false });
       if (fresh)
         requireProgress(storeObject(lstatSync4(file, { bigint: true })) === fresh.object, "binding");
@@ -2978,12 +3554,12 @@ class Store {
     requirePlatformWriteBoundary();
     requirePlatformStoreFence(file);
     requireProgress(identifier(options.storeId) && typeof options.validate === "function", "binding");
-    const parent = path4.dirname(file), sidecars = ["-journal", "-wal", "-shm"].map((s) => file + s);
+    const parent = path4.dirname(file), sidecars = SQLITE_SIDECAR_SUFFIXES.map((s) => file + s);
     const directory = (() => {
       options.validate();
       requireProgress(path4.isAbsolute(file) && path4.resolve(file) === file && path4.basename(file) === "progress.sqlite", "binding");
       if (windows)
-        requireProgress(windowsPaths([parent, file, ...sidecars], true).every((p, i) => p === [parent, file, ...sidecars][i]), "binding");
+        requireProgress(windowsPaths([parent, file, ...sidecars], true, file).every((p, i) => p === [parent, file, ...sidecars][i]), "binding");
       else
         requireProgress(realpathSync4(parent) === parent, "binding");
       const stat = lstatSync4(parent, { bigint: true });
@@ -2997,7 +3573,7 @@ class Store {
       const reserved = storeObject(fstatSync(fd, { bigint: true }));
       {
         if (windows)
-          windowsPaths([parent, file, ...sidecars], true);
+          windowsPaths([parent, file, ...sidecars], true, file);
         const stat = lstatSync4(file, { bigint: true });
         requireProgress(storeObject(lstatSync4(parent, { bigint: true })) === directory && storeObject(stat) === reserved && stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && stat.size === 0n && privatePaths([parent, file]) && !sidecars.some((p) => lstatSync4(p, { throwIfNoEntry: false })), "binding");
       }
@@ -3050,11 +3626,13 @@ class Store {
   }
   afterRun(key, generation, child, disposition) {
     return this.transaction(true, () => {
-      afterRun(this.db, key, generation, child, disposition);
       const i = reservedIntent(this.db, key);
-      if (!i)
+      const prior = i?.request.label === undefined ? undefined : reservationObservation(this.db, i);
+      afterRun(this.db, key, generation, child, disposition);
+      if (!i || i.request.label !== undefined && generation !== i.generation)
         return;
-      if (!child || disposition !== "returned" || !this.runControlInTransaction(i.generation)) {
+      const observation = i.request.label === undefined ? undefined : reservationObservation(this.db, i);
+      if (!child || disposition !== "returned" || !this.runControlInTransaction(i.generation) || i.request.label !== undefined && (prior?.state !== "pending" || observation?.state !== "returned" || observation.child !== child.sessionId)) {
         settleIntent(this.db, i, undefined, "dispatch-unconfirmed");
         return;
       }
@@ -3162,8 +3740,8 @@ class Store {
   pendingRunRecovery(source) {
     return this.transaction(false, () => pendingRecovery(this.db, source));
   }
-  pendingRunRecoveryAt(source, directory) {
-    return this.transaction(false, () => pendingRecoveryAt(this.db, source, directory));
+  pendingRunRecoveryAt(source, directory, after = 0, held = []) {
+    return this.transaction(false, () => pendingRecoveryAt(this.db, source, directory, after, held));
   }
   maintainRunRecovery(source, directory, producer, now = Date.now()) {
     return this.transaction(true, () => recoveryMaintenance(this.db, source, directory, producer, now));
@@ -3174,8 +3752,8 @@ class Store {
   saveRunRecoveryWork(job, work) {
     return this.transaction(true, () => saveRecoveryWork(this.db, job, work));
   }
-  claimRunRecovery(source, root) {
-    return this.transaction(true, () => claimRecovery(this.db, source, root));
+  claimRunRecovery(source, root, requestId) {
+    return this.transaction(true, () => claimRecovery(this.db, source, root, requestId));
   }
   runRecoveryAlive(job) {
     return this.transaction(false, () => recoveryAlive(this.db, job));
@@ -3195,8 +3773,14 @@ class Store {
   search(options = {}) {
     return this.transaction(false, () => searchWindow(this.db, this.readBinding, options));
   }
-  searchState(storeId, keys) {
-    return this.transaction(false, () => searchState(this.db, this.readBinding, storeId, keys));
+  searchState(storeId, keys, relations = false) {
+    return this.transaction(false, () => {
+      const state = searchState(this.db, this.readBinding, storeId, keys);
+      if (!relations)
+        return state;
+      const row = state.data[0];
+      return { ...state, planRelations: row.exists && row.revision !== null ? this.relationsAt({ source: row.source, plan: row.plan, revision: row.revision, cleanupRev: row.cleanup.revision }) : null };
+    });
   }
   mentionCandidates(directory, alive = () => true) {
     requireProgress(directory === null || typeof directory === "string" && directory.length <= 4096 && !directory.includes("\x00"));
@@ -3410,6 +3994,22 @@ class Store {
   get(source, id) {
     return this.transaction(false, () => this.raw(source, id));
   }
+  planRelations(r) {
+    return this.transaction(false, () => {
+      requireProgress(identifier(r.source) && identifier(r.plan) && graphInteger(r.revision, 1) && graphInteger(r.cleanupRev));
+      requireProgress(this.matchesReadBinding(r.binding) && this.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id === r.storeId, "conflict");
+      const row = this.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(r.source, r.plan);
+      const state = cleanupInstalled(this.db) ? cleanupState(this.db, r.source, r.plan) : undefined;
+      requireProgress(row && state?.state !== "deleted", "not-found");
+      requireProgress(row.revision === r.revision && (state?.generation ?? 0) === r.cleanupRev, "conflict");
+      return this.relationsAt(r);
+    });
+  }
+  relationsAt({ source, plan, revision, cleanupRev }) {
+    if (!this.readBinding.verified || this.db.prepare("SELECT verified FROM sources WHERE id=?").get(source)?.verified !== 1)
+      return null;
+    return projectPlanRelations(this.db, { source, plan, revision, cleanupRev });
+  }
   planGraph(r) {
     return this.transaction(false, () => {
       requireProgress(identifier(r.storeId) && identifier(r.source) && identifier(r.plan) && graphInteger(r.revision, 1) && graphInteger(r.cleanupRev));
@@ -3478,7 +4078,7 @@ class Store {
     }
   }
   summary(p) {
-    const { items, links: _links, boundCanonicalPath: _bound, turnObservation: _turn, ...rest } = p;
+    const { items, links: _links, boundCanonicalPath: _bound, turnObservation: _turn, childPlans: _children, ...rest } = p;
     const state = cleanupInstalled(this.db) ? cleanupState(this.db, p.sourceId, p.id) : undefined;
     return { ...rest, mainSessionKind: this.mainSessionKind(p.sourceId, p.sessionId), ...state ? { cleanup: { state: state.state, revision: Number(state.generation) } } : {}, counts: countItems(items), working: items.filter((i) => i.kind === "task" && i.status === "working").map((i) => i.id) };
   }
@@ -3498,17 +4098,23 @@ class Store {
       const where = ["(? IS NULL OR source=?)", `(? IS NULL OR json_extract(snapshot,'$.sessionId')=? OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=?) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=?))`, `(? IS NULL OR ${directoryExpression("json_extract(snapshot,'$.directory')")}=? OR EXISTS(SELECT 1 FROM sessions s WHERE s.source=plans.source AND ${directoryExpression("json_extract(s.actor,'$.directory')")}=? AND (s.id=json_extract(plans.snapshot,'$.sessionId') OR EXISTS(SELECT 1 FROM json_each(plans.snapshot,'$.links') j WHERE json_extract(j.value,'$.sessionId')=s.id) OR EXISTS(SELECT 1 FROM contributions c WHERE c.source=plans.source AND c.plan=plans.id AND json_extract(c.payload,'$.attributedSessionId')=s.id))))`].join(" AND ");
       const directory = directoryFilter(options.directory) ?? null;
       const rows = this.db.prepare(`SELECT snapshot FROM plans WHERE ${where}${cleanupWhere} ORDER BY source,id LIMIT ? OFFSET ?`).all(options.source ?? null, options.source ?? null, options.session ?? null, options.session ?? null, options.session ?? null, options.session ?? null, directory, directory, directory, limit + 1, cursor);
-      const data = rows.slice(0, limit).map((r) => this.summary(JSON.parse(String(r.snapshot))));
+      const binding = this.readBinding;
+      const childRollup = options.childPlans && binding.verified && binding.sourceId && this.db.prepare("SELECT verified FROM sources WHERE id=?").get(binding.sourceId)?.verified === 1 ? childPlanRollups(this.db, binding.sourceId) : null;
+      const data = rows.slice(0, limit).map((r) => {
+        const plan = this.summary(JSON.parse(String(r.snapshot)));
+        const childPlans = plan.sourceId === binding.sourceId ? childRollup?.(plan.id) : undefined;
+        return childPlans ? { ...plan, childPlans } : plan;
+      });
       return { ...this.metadata(), data, nextCursor: rows.length > limit ? String(cursor + limit) : null };
     });
   }
-  detail(source, id, page = 0) {
-    return this.detailPage(source, id, page);
+  detail(source, id, page = 0, relations = false) {
+    return this.detailPage(source, id, page, undefined, relations);
   }
   mentionDetail(source, id, page = 0) {
     return this.detailPage(source, id, page, 1024 * 1024);
   }
-  detailPage(source, id, page, snapshotBytes) {
+  detailPage(source, id, page, snapshotBytes, relations = false) {
     return this.transaction(false, () => {
       if (snapshotBytes !== undefined) {
         const row = this.db.prepare("SELECT length(CAST(snapshot AS BLOB)) AS bytes FROM plans WHERE source=? AND id=?").get(source, id);
@@ -3542,13 +4148,19 @@ class Store {
         else
           contributions.push(JSON.parse(String(r.payload)));
       }
+      const plan = this.summary(p);
+      const pageItems = p.items.slice(start, start + LIMITS.pageSize);
+      const origins = snapshotBytes === undefined ? discoveryOrigins(this.db, source, id, pageItems.map((i) => i.id)) : new Map;
       return {
         ...this.metadata(),
         ...snapshotBytes === undefined ? {} : { assembly: { itemCount: p.items.length, userCancelRevisions } },
-        plan: this.summary(p),
+        plan,
         links: p.links,
-        items: { data: p.items.slice(start, start + LIMITS.pageSize).map((i) => {
-          const { blocker, ...item } = i;
+        ...relations && page === 0 ? { planRelations: this.relationsAt({ source, plan: id, revision: p.revision, cleanupRev: plan.cleanup?.revision ?? 0 }) } : {},
+        items: { data: pageItems.map((i) => {
+          const { blocker, ...base } = i;
+          const origin = origins.get(i.id);
+          const item = origin ? { ...base, discoveredFrom: origin } : base;
           return p.lifecycle === "active" && i.kind === "task" && i.status === "blocked" && validBlockerAnnotation(blocker, p.revision) ? { ...item, blocker } : item;
         }), nextCursor: p.items.length > start + LIMITS.pageSize ? String(page + 1) : null },
         contributions: { data: contributions, nextCursor: rows.length > LIMITS.pageSize ? String(page + 1) : null }
@@ -3575,77 +4187,254 @@ class Store {
       return { ...envelope, document, text: chars ? chars.slice(cursor, cursor + 16384).join("") : null, nextCursor: chars && chars.length > cursor + 16384 ? String(cursor + 16384) : null };
     });
   }
-  history(source, id, cursor = 0, limit = LIMITS.pageSize) {
+  history(source, id, cursor = 0, limit = LIMITS.pageSize, scopeCounts = false, afterRevision) {
     return this.transaction(false, () => {
       requireProgress(Number.isSafeInteger(cursor) && cursor >= 0 && Number.isInteger(limit) && limit > 0 && limit <= LIMITS.maxPageSize);
       requireProgress(this.raw(source, id), "not-found");
-      const rows = this.db.prepare("SELECT snapshot, actor=? AS user_cancel FROM revisions WHERE source=? AND plan=? ORDER BY revision LIMIT ? OFFSET ?").all(userCancelActor, source, id, limit + 1, cursor);
+      if (afterRevision !== undefined)
+        requireProgress(scopeCounts && Number.isSafeInteger(afterRevision) && afterRevision >= 0);
+      const rows = afterRevision === undefined ? this.db.prepare("SELECT snapshot, actor=? AS user_cancel FROM revisions WHERE source=? AND plan=? ORDER BY revision LIMIT ? OFFSET ?").all(userCancelActor, source, id, limit + 1, cursor) : this.db.prepare("SELECT snapshot, actor=? AS user_cancel FROM revisions WHERE source=? AND plan=? AND revision>? AND revision<=? ORDER BY revision LIMIT ?").all(userCancelActor, source, id, afterRevision, afterRevision + limit, limit);
       return { ...this.metadata(), data: rows.slice(0, limit).map((r) => {
         const p = JSON.parse(String(r.snapshot));
         const attribution = r.user_cancel === 1 ? { actor: "user" } : {};
-        return { revision: p.revision, structuralRevision: p.structuralRevision, lifecycle: p.lifecycle, reportedAt: p.reportedAt, ...attribution };
+        return { revision: p.revision, structuralRevision: p.structuralRevision, lifecycle: p.lifecycle, reportedAt: p.reportedAt, ...scopeCounts ? { counts: countItems(p.items) } : {}, ...attribution };
       }), nextCursor: rows.length > limit ? String(cursor + limit) : null };
     });
   }
   planActivity(source, plan, through) {
     requireProgress(identifier(source) && identifier(plan) && Number.isSafeInteger(through) && through > 0);
+    return this.transaction(false, () => this.activityRows(source, plan, through));
+  }
+  activityRows(source, plan, through, first) {
+    const live = this.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(source, plan);
+    const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
+    requireProgress(live && cleanup?.state !== "deleted", "not-found");
+    const cleanupRev = cleanup?.generation ?? 0;
+    requireProgress(graphInteger(live.revision, 1) && graphInteger(cleanupRev), "corrupt");
+    requireProgress(through <= live.revision);
+    const oldest = first ?? Math.max(1, through - LIMITS.pageSize + 1);
+    const revisions = this.db.prepare(`
+      SELECT r.revision, r.actor=? AS user_cancel,
+        CASE WHEN length(json_extract(r.snapshot,'$.reportedAt'))=24 THEN json_extract(r.snapshot,'$.reportedAt') END AS recorded_at,
+        CASE WHEN length(json_extract(r.actor,'$.sessionId'))<=80 THEN json_extract(r.actor,'$.sessionId') END AS reporter,
+        json_extract(r.actor,'$.sourceId')=r.source AS matching_actor_source,
+        json_extract(r.actor,'$.sessionId')=json_extract(r.snapshot,'$.sessionId') AS coordinator,
+        json_extract(r.snapshot,'$.lifecycle')='cancelled' AS cancelled,
+        CASE WHEN json_extract(r.snapshot,'$.id')=r.plan AND json_extract(r.snapshot,'$.sourceId')=r.source
+          AND json_extract(r.snapshot,'$.revision')=r.revision THEN 1 END AS matching_snapshot,
+        c.revision AS contribution_revision,
+        CASE WHEN length(CAST(c.payload AS BLOB))<=? THEN c.payload END AS contribution
+      FROM revisions r LEFT JOIN contributions c ON c.source=r.source AND c.plan=r.plan AND c.revision=r.revision
+      WHERE r.source=? AND r.plan=? AND r.revision BETWEEN ? AND ?
+      ORDER BY r.revision DESC
+    `).all(userCancelActor, LIMITS.requestBytes, source, plan, oldest, through);
+    requireProgress(revisions.length === through - oldest + 1, "corrupt");
+    const rows = revisions.map((r, i) => {
+      const revision = through - i;
+      requireProgress(r.revision === revision && r.matching_snapshot === 1, "corrupt");
+      if (r.user_cancel === 1 || r.contribution_revision === null) {
+        requireProgress(r.contribution_revision === null && (r.user_cancel !== 1 || r.cancelled === 1) && activityTime(r.recorded_at), "corrupt");
+        return { revision, reportedAt: r.recorded_at, kind: r.user_cancel === 1 ? "user" : "unavailable" };
+      }
+      requireProgress(typeof r.contribution === "string", "corrupt");
+      const c = JSON.parse(r.contribution);
+      requireProgress(graphRecord(c) && c.revision === revision && activityTime(c.reportedAt) && identifier(c.reporterSessionId) && c.reporterSessionId === r.reporter && r.matching_actor_source === 1 && identifier(c.attributedSessionId) && (c.mode === "direct" && c.reporterSessionId === c.attributedSessionId || c.mode === "parent-relay" && r.coordinator === 1 && c.reporterSessionId !== c.attributedSessionId) && Array.isArray(c.itemIds) && c.itemIds.length <= 50 && c.itemIds.every(identifier) && new Set(c.itemIds).size === c.itemIds.length, "corrupt");
+      return {
+        revision,
+        reportedAt: c.reportedAt,
+        kind: "report",
+        mode: c.mode,
+        reporterSessionId: c.reporterSessionId,
+        attributedSessionId: c.attributedSessionId,
+        itemIds: c.itemIds
+      };
+    });
+    const storeId = this.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id;
+    requireProgress(identifier(storeId), "corrupt");
+    return {
+      protocolVersion: VERSION,
+      schemaVersion: VERSION,
+      planActivity: 1,
+      storeId,
+      sourceBinding: { ...this.readBinding },
+      source,
+      plan,
+      cleanupRev,
+      rows,
+      nextThrough: oldest === 1 ? null : oldest - 1
+    };
+  }
+  taskReportHistory(source, plan, item, revision, cursor) {
+    requireProgress(identifier(source) && identifier(plan) && identifier(item) && Number.isSafeInteger(revision) && revision > 0);
     return this.transaction(false, () => {
       const live = this.db.prepare("SELECT revision FROM plans WHERE source=? AND id=?").get(source, plan);
-      const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
-      requireProgress(live && cleanup?.state !== "deleted", "not-found");
-      const cleanupRev = cleanup?.generation ?? 0;
-      requireProgress(graphInteger(live.revision, 1) && graphInteger(cleanupRev), "corrupt");
-      requireProgress(through <= live.revision);
-      const oldest = Math.max(1, through - LIMITS.pageSize + 1);
-      const revisions = this.db.prepare(`
-        SELECT r.revision, r.actor=? AS user_cancel,
-          CASE WHEN length(json_extract(r.snapshot,'$.reportedAt'))=24 THEN json_extract(r.snapshot,'$.reportedAt') END AS recorded_at,
-          CASE WHEN length(json_extract(r.actor,'$.sessionId'))<=80 THEN json_extract(r.actor,'$.sessionId') END AS reporter,
-          json_extract(r.actor,'$.sourceId')=r.source AS matching_actor_source,
-          json_extract(r.actor,'$.sessionId')=json_extract(r.snapshot,'$.sessionId') AS coordinator,
-          json_extract(r.snapshot,'$.lifecycle')='cancelled' AS cancelled,
-          CASE WHEN json_extract(r.snapshot,'$.id')=r.plan AND json_extract(r.snapshot,'$.sourceId')=r.source
-            AND json_extract(r.snapshot,'$.revision')=r.revision THEN 1 END AS matching_snapshot,
-          c.revision AS contribution_revision,
-          CASE WHEN length(CAST(c.payload AS BLOB))<=? THEN c.payload END AS contribution
-        FROM revisions r LEFT JOIN contributions c ON c.source=r.source AND c.plan=r.plan AND c.revision=r.revision
-        WHERE r.source=? AND r.plan=? AND r.revision BETWEEN ? AND ?
-        ORDER BY r.revision DESC
-      `).all(userCancelActor, LIMITS.requestBytes, source, plan, oldest, through);
-      requireProgress(revisions.length === through - oldest + 1, "corrupt");
-      const rows = revisions.map((r, i) => {
-        const revision = through - i;
-        requireProgress(r.revision === revision && r.matching_snapshot === 1, "corrupt");
-        if (r.user_cancel === 1 || r.contribution_revision === null) {
-          requireProgress(r.contribution_revision === null && (r.user_cancel !== 1 || r.cancelled === 1) && activityTime(r.recorded_at), "corrupt");
-          return { revision, reportedAt: r.recorded_at, kind: r.user_cancel === 1 ? "user" : "unavailable" };
-        }
-        requireProgress(typeof r.contribution === "string", "corrupt");
-        const c = JSON.parse(r.contribution);
-        requireProgress(graphRecord(c) && c.revision === revision && activityTime(c.reportedAt) && identifier(c.reporterSessionId) && c.reporterSessionId === r.reporter && r.matching_actor_source === 1 && identifier(c.attributedSessionId) && (c.mode === "direct" && c.reporterSessionId === c.attributedSessionId || c.mode === "parent-relay" && r.coordinator === 1 && c.reporterSessionId !== c.attributedSessionId) && Array.isArray(c.itemIds) && c.itemIds.length <= 50 && c.itemIds.every(identifier) && new Set(c.itemIds).size === c.itemIds.length, "corrupt");
-        return {
-          revision,
-          reportedAt: c.reportedAt,
-          kind: "report",
-          mode: c.mode,
-          reporterSessionId: c.reporterSessionId,
-          attributedSessionId: c.attributedSessionId,
-          itemIds: c.itemIds
-        };
-      });
+      requireProgress(live, "not-found");
+      requireProgress(live.revision === revision, "conflict");
       const storeId = this.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id;
       requireProgress(identifier(storeId), "corrupt");
+      const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
+      requireProgress(cleanup?.state !== "deleted", "not-found");
+      const cleanupRev = cleanup?.generation ?? 0;
+      const cursorFor = (from, seed = "") => {
+        const fields = [storeId, this.readBinding, cleanupRev, source, plan, item, revision, from, seed];
+        const signature = createHmac("sha256", taskCursorKey).update(JSON.stringify(fields)).digest("hex");
+        return [from, signature, ...seed ? [seed] : []].join(".");
+      };
+      const [position, , seed = ""] = cursor?.split(".") ?? [];
+      const from = cursor === undefined ? revision : Number(position);
+      requireProgress(cursor === undefined || cursor.length <= 8192 && Number.isSafeInteger(from) && from > 0 && (from < revision || from === revision && seed) && cursor === cursorFor(from, seed), "conflict");
+      const lookup = this.db.prepare(`SELECT length(CAST(snapshot AS BLOB)) AS bytes,
+        CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot
+        FROM revisions WHERE source=? AND plan=? AND revision=?`);
+      let budget = DIGEST_LIMITS.bytes;
+      let complete = false;
+      const samples = [];
+      let itemIndex = -1;
+      if (seed) {
+        const prefix = "$.items[" + seed + "]";
+        const row = this.db.prepare(`SELECT json_extract(snapshot, ?) AS id, json_extract(snapshot, ?) AS kind,
+          json_extract(snapshot, ?) AS status,
+          CASE WHEN json_type(snapshot, ?) = 'object' AND length(CAST(json_extract(snapshot, ?) AS BLOB)) <= 8192
+            THEN json_extract(snapshot, ?) END AS blocker FROM revisions
+          WHERE source=? AND plan=? AND revision=?`).get(prefix + ".id", prefix + ".kind", prefix + ".status", prefix + ".blocker", prefix + ".blocker", prefix + ".blocker", source, plan, from);
+        requireProgress(row && row.id === item && row.kind === "task" && ["pending", "working", "blocked", "done", "skipped"].includes(String(row.status)), "corrupt");
+        const blocker = typeof row.blocker === "string" ? JSON.parse(row.blocker) : null;
+        const reason = row.status === "blocked" && validBlockerAnnotation(blocker, from) ? blocker.reason : undefined;
+        samples.push({ revision: from, status: row.status, ...reason ? { reason } : {} });
+      }
+      let budgetBoundary = false;
+      for (let rev = from - samples.length;rev >= 1 && samples.length <= LIMITS.pageSize; rev--) {
+        const row = lookup.get(budget, source, plan, rev);
+        if (!row || typeof row.snapshot !== "string") {
+          budgetBoundary = !!row && Number(row.bytes) > budget && Number(row.bytes) <= DIGEST_LIMITS.bytes;
+          break;
+        }
+        budget -= Number(row.bytes);
+        let snapshot;
+        let raw;
+        try {
+          raw = JSON.parse(row.snapshot);
+          snapshot = validateDigestSnapshot(raw, source, plan, rev);
+        } catch {
+          break;
+        }
+        if (!snapshot)
+          break;
+        itemIndex = snapshot.items.findIndex((i) => i.id === item && i.kind === "task");
+        const current = snapshot.items[itemIndex];
+        if (!current) {
+          requireProgress(rev !== revision, "not-found");
+          complete = true;
+          break;
+        }
+        const blocker = raw.items[itemIndex].blocker;
+        const reason = current.status === "blocked" && validBlockerAnnotation(blocker, rev) ? blocker.reason : undefined;
+        samples.push({ revision: rev, status: current.status, ...reason ? { reason } : {} });
+        if (rev === 1)
+          complete = true;
+      }
+      requireProgress(samples.length, "corrupt");
+      const identity = {
+        protocolVersion: VERSION,
+        schemaVersion: VERSION,
+        taskHistory: 1,
+        storeId,
+        sourceBinding: { ...this.readBinding },
+        cleanupRev,
+        source,
+        plan,
+        item,
+        revision,
+        from
+      };
+      if (budgetBoundary && samples.length === 1) {
+        const resume = cursorFor(from, String(itemIndex));
+        return { ...identity, oldest: from, complete: false, rows: [], missingAttribution: false, nextCursor: null, resume };
+      }
+      const page = budgetBoundary ? samples.slice(0, -1) : samples.slice(0, LIMITS.pageSize);
+      const oldest = page[page.length - 1].revision;
+      const nextCursor = samples.length > page.length ? cursorFor(oldest - 1) : null;
+      if (nextCursor)
+        complete = false;
+      const activity = this.activityRows(source, plan, from, oldest);
+      const rows = page.flatMap((sample, i) => {
+        const event = activity.rows[i];
+        const report = event.kind === "report" && event.itemIds.includes(item) ? { mode: event.mode, reporterSessionId: event.reporterSessionId, attributedSessionId: event.attributedSessionId } : null;
+        const before = samples[i + 1]?.status ?? null;
+        const added = complete && i === samples.length - 1;
+        if (!report && !added && (before === null || before === sample.status))
+          return [];
+        return [{ ...sample, before, added, report, reportedAt: event.reportedAt }];
+      });
+      return { ...identity, oldest, nextCursor, complete, rows, missingAttribution: activity.rows.some((row) => row.kind === "unavailable") };
+    });
+  }
+  closedPlanInsights(source, plan, revision) {
+    requireProgress(identifier(source) && identifier(plan) && Number.isSafeInteger(revision) && revision > 0);
+    return this.transaction(false, () => {
+      const live = this.db.prepare("SELECT revision,json_extract(snapshot,'$.lifecycle') AS lifecycle,json_extract(snapshot,'$.id') AS id,json_extract(snapshot,'$.sourceId') AS source,json_extract(snapshot,'$.revision') AS head FROM plans WHERE source=? AND id=?").get(source, plan);
+      requireProgress(live, "not-found");
+      requireProgress(live.id === plan && live.source === source && live.head === live.revision, "corrupt");
+      requireProgress(live.revision === revision && live.lifecycle !== "active", "conflict");
+      requireProgress(["finished", "failed", "cancelled"].includes(String(live.lifecycle)), "corrupt");
+      const cleanup = cleanupInstalled(this.db) ? cleanupState(this.db, source, plan) : undefined;
+      requireProgress(cleanup?.state !== "deleted", "not-found");
+      const storeId = this.db.prepare("SELECT store_id FROM meta WHERE singleton=1").get()?.store_id;
+      requireProgress(identifier(storeId), "corrupt");
+      const lookup = this.db.prepare(`SELECT actor=? AS user_cancel,
+        CASE WHEN length(CAST(snapshot AS BLOB))<=? THEN snapshot END AS snapshot
+        FROM revisions WHERE source=? AND plan=? AND revision=?`);
+      let budget = DIGEST_LIMITS.bytes;
+      let oldest = null, firstTime = null, lastReport = null;
+      let next = null, nextWasReport = false;
+      let blockedMs = 0, measuredInterval = false;
+      const now = Date.now();
+      for (let r = revision;r > 0 && revision - r < DIGEST_LIMITS.snapshots; r--) {
+        const row = lookup.get(userCancelActor, budget, source, plan, r);
+        if (typeof row?.snapshot !== "string")
+          break;
+        budget -= Buffer.byteLength(row.snapshot);
+        let current;
+        try {
+          current = validateDigestSnapshot(JSON.parse(row.snapshot), source, plan, r);
+        } catch {
+          break;
+        }
+        if (!current || r === revision && current.lifecycle !== live.lifecycle)
+          break;
+        const report = row.user_cancel !== 1;
+        if (!report && current.lifecycle !== "cancelled")
+          break;
+        const time = Date.parse(current.reportedAt);
+        if (time > now || firstTime !== null && time > firstTime)
+          break;
+        if (report && nextWasReport && next && firstTime !== null && current.lifecycle === "active" && time < firstTime) {
+          const endTasks = new Set(next.items.filter((i) => i.kind === "task").map((i) => i.id));
+          const blocked = current.items.filter((i) => i.kind === "task" && i.status === "blocked" && endTasks.has(i.id));
+          blockedMs += blocked.length * (firstTime - time);
+          measuredInterval = true;
+        }
+        if (report)
+          lastReport ??= time;
+        oldest = r;
+        firstTime = time;
+        next = current;
+        nextWasReport = report;
+      }
+      const span = oldest === 1 && lastReport !== null && firstTime !== null ? lastReport - firstTime : null;
       return {
         protocolVersion: VERSION,
         schemaVersion: VERSION,
-        planActivity: 1,
+        planInsights: 1,
         storeId,
         sourceBinding: { ...this.readBinding },
         source,
         plan,
-        cleanupRev,
-        rows,
-        nextThrough: oldest === 1 ? null : oldest - 1
+        revision,
+        cleanupRev: cleanup?.generation ?? 0,
+        oldest,
+        spanMs: span !== null && span > 0 && Number.isSafeInteger(span) ? span : null,
+        blockedMs: measuredInterval && Number.isSafeInteger(blockedMs) ? blockedMs : null
       };
     });
   }
@@ -3843,6 +4632,8 @@ class Store {
       requireProgress(cleanup?.state !== "archived", "closed");
       const source = this.db.prepare("SELECT verified FROM sources WHERE id=?").get(actor.sourceId);
       requireProgress(source, "binding");
+      if (r.op === "relate")
+        requireProgress(actor.verifiedSource && source.verified === 1 && this.readBinding.verified && this.readBinding.sourceId === actor.sourceId, "source-unverified");
       const replay = this.db.prepare("SELECT * FROM receipts WHERE source=? AND plan=? AND oid=?").get(actor.sourceId, r.plan, r.oid);
       if (replay) {
         requireProgress(replay.payload_hash === hash, "operation-reused");
@@ -3920,12 +4711,14 @@ class Store {
             annotate(item, blocker);
             return item;
           });
-          validateItems(p.items);
+          requireProgress(validItemGraph(p.items));
           const ids = new Set(p.items.filter((i) => i.kind === "task").map((i) => i.id));
           p.links = p.links.map((l) => ({ ...l, itemIds: l.itemIds.filter((id) => ids.has(id)) })).filter((l) => l.itemIds.length > 0);
         }
       }
       let changed;
+      if (r.op === "relate")
+        editPlanRelation(this.db, previous, r, child);
       if (r.op === "change" || r.op === "finish" && r.changes) {
         const attributed = r.attributed ?? actor.sessionId;
         if (r.attributed)
@@ -3985,7 +4778,7 @@ class Store {
         p.document = { ...p.document, path: capture.path, checklistSynchronized: false };
         p.boundCanonicalPath = capture.canonicalPath;
       }
-      if (p.document.path && !binding) {
+      if (p.document.path && !binding && r.op !== "relate") {
         requireProgress(capture?.path === p.document.path, "binding");
         const oldHash = p.document.hash;
         p.document.state = capture.state;
@@ -4039,38 +4832,6 @@ class Store {
 function assignmentIDs(p, ids) {
   requireProgress(new Set(ids).size === ids.length && ids.every((id) => p.items.some((i) => i.id === id && i.kind === "task")));
 }
-function validateItems(items) {
-  const byId = new Map(items.map((i) => [i.id, i]));
-  requireProgress(byId.size === items.length);
-  for (const item of items) {
-    if (item.parentId)
-      requireProgress(byId.get(item.parentId)?.kind === "group");
-    requireProgress((item.dependencies ?? []).every((id) => byId.get(id)?.kind === "task" && id !== item.id));
-    const seen = new Set([item.id]);
-    let parent = item.parentId;
-    while (parent) {
-      requireProgress(!seen.has(parent));
-      seen.add(parent);
-      parent = byId.get(parent)?.parentId;
-    }
-    if (item.kind === "task")
-      requireProgress(!items.some((i) => i.parentId === item.id));
-  }
-  const visiting = new Set;
-  const done = new Set;
-  function visit(id) {
-    if (done.has(id))
-      return;
-    requireProgress(!visiting.has(id));
-    visiting.add(id);
-    for (const next of byId.get(id)?.dependencies ?? [])
-      visit(next);
-    visiting.delete(id);
-    done.add(id);
-  }
-  for (const i of items)
-    visit(i.id);
-}
 
 // shared/activation.ts
 function activationFingerprint(binding, plugin, guidance) {
@@ -4118,7 +4879,7 @@ function safe2(p, allowMissing = false) {
   }
   need(path5.isAbsolute(p) && path5.resolve(p) === p, "path-unverified");
   let current = p;
-  while (!existsSync4(current)) {
+  while (!existsSync2(current)) {
     need(allowMissing, "path-unverified");
     const parent = path5.dirname(current);
     need(parent !== current, "path-unverified");
@@ -4139,7 +4900,7 @@ function atomic(file, content, stagingRoot) {
     renameSync(tmp, file);
     fsyncDir(path5.dirname(file));
   } finally {
-    if (existsSync4(tmp))
+    if (existsSync2(tmp))
       rmSync(tmp);
   }
 }
@@ -4207,12 +4968,12 @@ function verifyFiles(root, expected, extras = []) {
   need(readdirSync(root).every((name) => Object.hasOwn(expected, name) || extras.includes(name)), "foreign-files");
   const files = Object.keys(expected).map((name) => path5.join(root, name));
   if (windows) {
-    const extraFiles = extras.map((name) => path5.join(root, name)).filter(existsSync4), all = [root, ...files, ...extraFiles];
+    const extraFiles = extras.map((name) => path5.join(root, name)).filter(existsSync2), all = [root, ...files, ...extraFiles];
     need(windowsPaths(all).every((v, i) => sameWindowsObject(v, all[i])) && privatePaths(all) && extraFiles.every((p) => lstatSync5(p).isFile()), "modified-owned-files");
   }
   for (const [name, hash] of Object.entries(expected)) {
     const file = path5.join(root, name);
-    need(existsSync4(file), "modified-owned-files");
+    need(existsSync2(file), "modified-owned-files");
     if (!windows)
       safe2(file);
     const st = lstatSync5(file);
@@ -4228,37 +4989,37 @@ function inspect(targets) {
     need(lstatSync5(root).isDirectory() && isOwned(root), "path-unverified");
   const packageRoot = path5.join(targets.configRoot, "plugins", "agent-progress");
   safe2(packageRoot, true);
-  if (existsSync4(targets.storeRoot))
+  if (existsSync2(targets.storeRoot))
     need(lstatSync5(targets.storeRoot).isDirectory() && (windows ? privatePaths([targets.storeRoot]) : (lstatSync5(targets.storeRoot).mode & 511) === 448), "store-permissions");
   const payloadRoot = path5.join(targets.storeRoot, "payloads");
   safe2(payloadRoot, true);
-  if (windows && existsSync4(payloadRoot))
+  if (windows && existsSync2(payloadRoot))
     need(privatePaths([payloadRoot]), "store-permissions");
   if (windows) {
     const historyFile = path5.join(targets.storeRoot, "installation-history.jsonl");
     safe2(historyFile, true);
-    if (existsSync4(historyFile))
+    if (existsSync2(historyFile))
       need(lstatSync5(historyFile).isFile() && privatePaths([historyFile]), "store-permissions");
   }
   return {
     targets,
     packageRoot,
     verified: targets.confirmed,
-    installed: existsSync4(packageRoot),
+    installed: existsSync2(packageRoot),
     version: null,
     fingerprint: null,
     diagnostics: [],
     activation: "unknown",
     separateLifecycle: true,
     historyRetained: true,
-    recovery: { stagedPackages: readdirSync(windows && existsSync4(path5.dirname(packageRoot)) ? path5.dirname(packageRoot) : targets.configRoot).filter((n) => n.startsWith(".agent-progress-stage-")).length, stagedActivations: readdirSync(windows && existsSync4(packageRoot) ? packageRoot : targets.configRoot).filter((n) => n.startsWith(".agent-progress-activation-")).length, stagedReleases: existsSync4(payloadRoot) ? readdirSync(payloadRoot).filter((n) => n.startsWith(".staged-")).length : 0 }
+    recovery: { stagedPackages: readdirSync(windows && existsSync2(path5.dirname(packageRoot)) ? path5.dirname(packageRoot) : targets.configRoot).filter((n) => n.startsWith(".agent-progress-stage-")).length, stagedActivations: readdirSync(windows && existsSync2(packageRoot) ? packageRoot : targets.configRoot).filter((n) => n.startsWith(".agent-progress-activation-")).length, stagedReleases: existsSync2(payloadRoot) ? readdirSync(payloadRoot).filter((n) => n.startsWith(".staged-")).length : 0 }
   };
 }
 function owned(targets) {
   const info = inspect(targets);
   need(info.installed, "not-installed");
   const manifestFile = path5.join(info.packageRoot, ".ownership.json");
-  need(existsSync4(manifestFile), "collision");
+  need(existsSync2(manifestFile), "collision");
   safe2(manifestFile);
   if (windows)
     need(privatePaths([info.packageRoot, manifestFile]), "ownership-invalid");
@@ -4296,7 +5057,7 @@ function removableSelectors(o) {
 function history(targets, event) {
   const file = path5.join(targets.storeRoot, "installation-history.jsonl");
   safe2(file, true);
-  if (windows && existsSync4(file))
+  if (windows && existsSync2(file))
     need(privatePaths([file]), "store-permissions");
   appendFileSync(file, JSON.stringify(event) + `
 `, { mode: 384 });
@@ -4331,7 +5092,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
   if (action === "inspect" || action === "dry-run") {
     const o = info.installed ? owned(targets) : undefined;
     const payloadRoot = path5.join(targets.storeRoot, "payloads");
-    const unreferenced = existsSync4(payloadRoot) && readdirSync(payloadRoot).some((id) => {
+    const unreferenced = existsSync2(payloadRoot) && readdirSync(payloadRoot).some((id) => {
       if (!/^[a-f0-9]{64}$/.test(id) || o?.manifest.releases[id])
         return false;
       try {
@@ -4349,7 +5110,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
   need(targets.confirmed, "confirmation-required");
   if (action === "disable" || action === "enable" || action === "remove-capture") {
     const file = path5.join(targets.storeRoot, "progress.sqlite");
-    need(existsSync4(file), "not-installed");
+    need(existsSync2(file), "not-installed");
     const store = new Store(file);
     try {
       if (action === "remove-capture") {
@@ -4385,7 +5146,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
   const old = info.installed ? owned(targets) : undefined;
   if (old && !readFileSync2(path5.join(old.root, "index.js"), "utf8").includes("plugin.setupLegacy?"))
     throw new SetupError("legacy-update-requires-managed-migration");
-  if (!existsSync4(targets.storeRoot))
+  if (!existsSync2(targets.storeRoot))
     privateDirectory(targets.storeRoot, true);
   const store = new Store(path5.join(targets.storeRoot, "progress.sqlite"), { create: true });
   let binding;
@@ -4406,7 +5167,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
   safe2(payloadRoot, true);
   privateDirectory(payloadRoot, true);
   const releaseRoot = path5.join(payloadRoot, release);
-  if (existsSync4(releaseRoot))
+  if (existsSync2(releaseRoot))
     verifyFiles(releaseRoot, releaseHash);
   else {
     const stage = path5.join(payloadRoot, `.staged-${randomUUID4()}`);
@@ -4424,14 +5185,14 @@ function lifecycleInner(action, targets, payload, testBoundary) {
     manifest = { product: "openchamber-agent-progress", installId: binding.installId, active: release, files: hashes(rootFiles), releases: { [release]: { version: payload.version, files: releaseHash } } };
     const plugins = path5.dirname(info.packageRoot);
     safe2(plugins, true);
-    if (windows && !existsSync4(plugins))
+    if (windows && !existsSync2(plugins))
       privateDirectory(plugins, true);
     const stage = path5.join(windows ? plugins : targets.configRoot, `.agent-progress-stage-${randomUUID4()}`);
     writeFiles(stage, { ...rootFiles, ".ownership.json": JSON.stringify(manifest) });
     testBoundary?.("before-activation");
     if (!windows)
       mkdirSync2(plugins, { recursive: true, mode: 448 });
-    need(!existsSync4(info.packageRoot), "collision");
+    need(!existsSync2(info.packageRoot), "collision");
     renameSync(stage, info.packageRoot);
     fsyncDir(plugins);
   }
@@ -4447,7 +5208,7 @@ function lifecycleInner(action, targets, payload, testBoundary) {
 }
 
 // shared/release.ts
-var RELEASE = "1.8.0";
+var RELEASE = "1.11.1";
 
 // setup/cli.ts
 try {

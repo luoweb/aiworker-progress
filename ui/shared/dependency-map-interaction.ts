@@ -72,8 +72,8 @@ export function mapAnnouncementText(m: MapAnnouncement, language: InterfaceLangu
 
 // Fit all must admit even a 1,000-card chain in a narrow rail. Readable initial framing is
 // separate from this intentionally tiny overview limit; it falls back to a current-work card.
-// `fit` (100%) is the board's framing limit: there Fit all, Focus current work and initial entry never
-// magnify past it (the input's `framingMax`); only the zoom controls go above it, up to `max`.
+// The board and single-row touch maps cap automatic framing at `fit` (100%).
+// Explicit zoom can still magnify cards up to `max`.
 export const MAP_ZOOM = Object.freeze({ min: 0.0001, max: 2, threshold: 0.7, readable: 0.8, step: 1.2, fit: 1 });
 /**
  * Touch gestures (pointerType touch only; mouse and pen keep the desktop rules). `slop`: CSS px a
@@ -115,7 +115,7 @@ export interface MapInteractionInput {
   guidance?: boolean;
   viewport: MapViewport;
   status: StatusFilter;
-  /** Highest zoom that framing may choose (Fit all, Focus current work, initial entry). Default `MAP_ZOOM.max`; the board passes `MAP_ZOOM.fit`. */
+  /** Highest zoom that framing may choose (Fit all, Focus current work, initial entry). Defaults to `MAP_ZOOM.max`. */
   framingMax?: number;
   /** Lowest zoom initial framing / Focus current work accept before centring one card instead. Default
    * `MAP_ZOOM.readable`; a coarse-pointer frame passes `MAP_TOUCH.readable`. Presentation only. */
@@ -128,6 +128,7 @@ export interface MapInteractionState {
   readonly roving: string | null;
   readonly status: StatusFilter;
   readonly group: string | null;
+  readonly following?: boolean;
   readonly initialFramingDone: boolean;
   readonly active: boolean;
   readonly generation: number;
@@ -151,7 +152,7 @@ export type MapInteractionEvent =
   | { type: 'select'; id: string; focus?: boolean }
   | { type: 'relation'; id: string }
   | { type: 'key'; key: string; canvas: boolean; modified?: boolean; editable?: boolean }
-  | { type: 'fit' | 'current' }
+  | { type: 'fit' | 'current' | 'follow' }
   /** The selection panel's close control: the same clear-selection action as a background click. */
   | { type: 'clear' }
   | { type: 'zoom'; factor: number; point?: MapPoint }
@@ -203,6 +204,7 @@ export class DependencyMapInteraction {
   private pending: { id: string; generation: number } | null = null;
   private ownsFocus = false;
   private focusedTask: string | null = null;
+  private followed: string | null = null;
   private sink: (command: MapInteractionCommand) => void;
   constructor(sink: (command: MapInteractionCommand) => void = () => {}) { this.sink = sink; }
   private announce(message: MapAnnouncement) { this.sink({ type: 'announce', text: mapAnnouncementText(message), message }); }
@@ -229,6 +231,7 @@ export class DependencyMapInteraction {
   }
   reset() {
     this.endDrag(); this.input = null; this.pending = null; this.explicit = null;
+    this.followed = null;
     this.serial = this.consumed = 0; this.ownsFocus = false; this.focusedTask = null;
     this.state = this.empty(this.state.generation + 1);
   }
@@ -247,7 +250,8 @@ export class DependencyMapInteraction {
   leave(reveal = false) {
     const id = this.state.selected;
     this.endDrag(); this.pending = null; this.ownsFocus = false; this.focusedTask = null;
-    this.state = { ...this.state, active: false, generation: this.state.generation + 1 };
+    this.followed = null;
+    this.state = { ...this.state, following: false, active: false, generation: this.state.generation + 1 };
     if (reveal) this.sink({ type: 'list', id });
   }
   reconcile(next: MapInteractionInput) {
@@ -299,12 +303,27 @@ export class DependencyMapInteraction {
     if (this.state.active && !this.state.initialFramingDone && next.viewport.width > 0 && next.viewport.height > 0) {
       this.current(); this.state = { ...this.state, initialFramingDone: true };
     }
+    this.followWorking();
     this.rove();
+  }
+  private followWorking() {
+    const input = this.input;
+    if (!this.state.following || !input || input.current === false || !input.guidance) return;
+    const visible = new Set(this.visible);
+    const working = input.working.filter(id => visible.has(id));
+    const target = this.followed && working.includes(this.followed) ? this.followed : working[0] ?? null;
+    if (target && input.viewport.width > 0 && input.viewport.height > 0) {
+      const room = mapRoom(input.viewport, this.state.selected);
+      this.viewport(fitProjection(input.layout, [target], room, 16, Math.max(this.state.transform.zoom, input.readable ?? MAP_ZOOM.readable)));
+    }
+    this.followed = target;
   }
   private consumeTarget() {
     if (!this.pending || !this.input || this.input.current === false || !this.state.active) return;
     const p = this.pending; this.pending = null;
     if (this.input.layout.positions.has(p.id)) {
+      this.followed = null;
+      this.state = { ...this.state, following: false };
       this.select(p.id, this.ownsFocus && p.generation === this.state.generation, true);
       this.state = { ...this.state, initialFramingDone: true };
     } else if (this.ownsFocus) this.announce({ kind: 'list-removed' });
@@ -383,6 +402,21 @@ export class DependencyMapInteraction {
       // A narrow viewport may require less than the usual readable zoom for a whole card.
       const zoom = Math.min(readable, Math.max(MAP_ZOOM.min, (room.width - 16) / i.layout.metrics.width));
       t = { zoom, x: room.width / 2 - (p.x + i.layout.metrics.width / 2) * zoom, y: room.height / 2 - (p.y + i.layout.metrics.height / 2) * zoom };
+      if (readable === MAP_TOUCH.readable) {
+        // Move toward the nearest visible direct prerequisite while keeping the target whole.
+        let distance = Infinity;
+        for (const [from, to] of i.layout.edges) {
+          if (to !== first || !visible.has(from)) continue;
+          const upstream = i.layout.positions.get(from)!;
+          const dx = p.x - upstream.x, dy = p.y - upstream.y;
+          const squared = dx * dx + dy * dy;
+          if (squared >= distance) continue;
+          distance = squared;
+          const x = (room.width - (upstream.x + p.x + i.layout.metrics.width) * zoom) / 2;
+          const y = (room.height - (upstream.y + p.y + i.layout.metrics.height) * zoom) / 2;
+          t = anchorSelection(undefined, p, { x, y, zoom }, i.layout.metrics, room, 4);
+        }
+      }
     }
     this.viewport(t);
     return true;
@@ -400,7 +434,20 @@ export class DependencyMapInteraction {
   dispatch(e: MapInteractionEvent): boolean {
     if (!this.state.active || !this.input) return false;
     const i = this.input;
+    const mapKey = e.type === 'key' && e.canvas && !e.modified && !e.editable &&
+      ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Escape','[',']','f','F','+','-'].includes(e.key);
+    if (this.state.following && (mapKey || ['select','relation','zoom','pan','fit','current','filters','pointer-down'].includes(e.type))) {
+      this.followed = null;
+      this.state = { ...this.state, following: false };
+      this.sink({ type: 'viewport', transform: this.state.transform });
+    }
     switch (e.type) {
+      case 'follow':
+        this.followed = null;
+        this.state = { ...this.state, following: !this.state.following };
+        this.followWorking();
+        this.sink({ type: 'viewport', transform: this.state.transform });
+        break;
       case 'canvas-focus': this.focusedTask = e.id; break;
       case 'select': this.pending = null; this.select(e.id, e.focus ?? false); break;
       case 'relation': this.pending = null; this.select(e.id, true, true); break;

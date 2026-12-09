@@ -4,6 +4,73 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [1.11.1] - 2026-12-03
+
+### Changed
+
+- Phone maps open with the current task and its direct prerequisites easier to find. Task titles lead each card, and the map tools keep Help on the same row at supported phone widths (#276, #277, #278).
+- Map now shares List’s joint completion preview, showing which tasks would become ready and which prerequisites would still be outstanding (#279).
+- Task report history leads with the recorded status change. Relevant History entries can select the affected task on the current map and return readers to the original entry (#280, #281).
+- Closed-plan Insights aligns reported span, blocked task time and revision coverage across plans, with labeled values on phones (#282).
+- Copy update and Handoff note use compact secondary controls on the board and rail (#275).
+
+### Fixed
+
+- The phone workspace panel no longer counts the host tab strip’s top inset twice (#274).
+- A single row of map cards leaves room to start a touch pan above or below the row, including after Fit all (#283).
+
+## [1.11.0] - 2026-12-03
+
+OpenChamber 2.8.2 remains the minimum supported version. This release uses the existing permissions and keeps protocol and schema at version 2.
+
+### Added
+
+- Map’s **Follow work** keeps one reported in-progress task in view during parallel updates. Map and List can also show the assigned agent and session state when the assignment is verified (#264, #265).
+- List can preview which tasks would become ready if several prerequisites finished together. Task details can show which task led to a discovery and which follow-ups it uncovered (#266, #267).
+- History shows counted scope and completions at each retained revision. A task’s own report history distinguishes reported status from verified transitions and respects task ID reuse (#268, #269).
+- Board Insights compares reported plan spans and observed blocked task time across closed plans. History shows the median reported span of completed tasks with timing evidence (#270).
+
+### Fixed
+
+- A stalled native session read or unusable metadata could hold up recovery for other sessions. Recovery now bounds reads, advances past gaps and reports partial coverage (#271).
+- Document reads reject a store or capture change during pagination. Document and History limit retained readings, and rapid Insights paging loads the latest visible page (#271).
+- Deeply nested plans take linear work to validate. The board builds Inbox cards when opened, reducing refresh work while the Inbox is closed (#271).
+
+## [1.10.0] - 2026-12-02
+
+Tasks can wait on work in other plans, show linked child-plan progress, and be handed off through several pending delegations. The OpenChamber minimum stays at 2.8.2, no new host permissions are required, and protocol and schema stay at 2.
+
+### Added
+
+- Cross-plan prerequisites affect Ready, Unlocks next and Handoff suggestions without changing task status or finish rules. Map shows a compact reference to the other plan; List shows what the task is waiting on. Missing, archived or deleted targets are shown as unknown, and a reused ID cannot satisfy the prerequisite without an explicit relink. Downgrading to 1.9.0 can show a task waiting only on another plan as Ready to start or in Unlocks next; upgrading again restores the correct view without migration (#259).
+- A task can show one linked child plan's progress separately in Map, List, the board and Work Status. Child progress does not roll up into the parent plan's own counts or change its state or finish rules (#261).
+- Coordinators can declare several pending delegations with distinct labels and task sets. `[ap:LABEL]` in the sub-agent description selects a pending delegation without replacing verified child binding. Each pending delegation has its own waiting or refusal note, and cancellation leaves the others intact. The unlabelled single-delegation workflow is unchanged (#260).
+
+## [1.9.0] - 2026-12-01
+
+OpenChamber sidebar rows can show reported plan state, and the rail and Work Status can show what changed since the last visit. Protocol and schema stay at 2.
+
+### Added
+
+- The service publishes one sidebar mark per verified session with an eligible active plan, prioritizing waiting for you, then blocked, then in progress. Quiet and closed plans do not contribute. Marks are bounded and process-owned; the host removes them when the service stops. The new `marks` capability requires one re-approval; the existing service grant is unchanged. On OpenChamber 2.8.2, row actions cover marks on hover, keyboard focus shows the English tooltip, and opening the panel from a mark was not observed (#250).
+- The rail and Work Status summarize task completions and new blockers across up to four eligible plans in the session. Opening details marks only the displayed changes as seen on this device; later reports stay unseen and History's review point is unchanged (#248).
+
+### Changed
+
+- Agent Progress now requires OpenChamber 2.8.2 or later and builds with SDK 2.8.2. Use an earlier supported Agent Progress release if you cannot update OpenChamber (#249).
+
+### Fixed
+
+- The rail and Work Status share the automatic featured-plan rule. The rail still applies Hide quiet first and keeps manual choices independent; a saved rail choice is restored against the current load rather than dropped during store adoption (#244).
+- The dependency map measures its own canvas once visible, so it responds to pan and zoom when the rail opens directly on Map (#245).
+- The rail header reflows at 400% zoom without whole-rail horizontal scrolling. Rendered map checks now distinguish the view switch from the tool row and exercise List reveal and focus through the current controls (#246).
+- The rail, Work Status and companion retry an eligible progress read once on explicit SQLite Store busy, within the original deadline and reading or binding. Persistent busy keeps the existing recovery path; Setup, permission, transport failures and mutations are not retried (#247).
+- Setup, cleanup and Store admission treat an optional SQLite journal, WAL or SHM file that disappears between validation steps as absent instead of failing with `ENOENT`. Required files and ownership, mode, link and volume checks still refuse (#254).
+
+### Security
+
+- Pinned glob 13.0.7 and deduplicated gaxios 7.3.1 to clear glob GHSA-3g3m-2fjr-6pw4. Two moderate advisories remain in development installs only: glob GHSA-qxr8-q827-836c and minimatch GHSA-g3hv-75wg-m249. Neither affected dependency is bundled into or imported by the shipped extension or companion (#251).
+
 ## [1.8.0] - 2026-11-29
 
 Find text in saved plan documents, see reported plan status and durations, and spot tasks still marked working after a verified session's turn ends. The minimum host and build SDK remain OpenChamber 2.7.1. Protocol and schema stay at 2.
@@ -458,7 +525,11 @@ The first major release: a calmer, at-a-glance progress experience with an inter
 
 Baseline before automated releases; see the repository history.
 
-[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/Phototonic/openchamber-progress/compare/v1.11.1...HEAD
+[1.11.1]: https://github.com/Phototonic/openchamber-progress/compare/v1.11.0...v1.11.1
+[1.11.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.10.0...v1.11.0
+[1.10.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.9.0...v1.10.0
+[1.9.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.7.1...v1.8.0
 [1.7.1]: https://github.com/Phototonic/openchamber-progress/compare/v1.7.0...v1.7.1
 [1.7.0]: https://github.com/Phototonic/openchamber-progress/compare/v1.6.0...v1.7.0

@@ -557,7 +557,9 @@ No routine version bump or automatic release is implied.
 Follow [CONTRIBUTING](https://github.com/Phototonic/openchamber-progress/blob/main/CONTRIBUTING.md)
 for full-history disposable CI, nine-entry parity, SDK validation and release policy.
 Never clear existing archives to make CI run. Actual host folder/ZIP/Git and native
-runtime gates remain separate from portable checks.
+runtime gates remain separate from portable checks. Use the isolated
+OpenChamber 2.8.2 web package's `build/server/lib/guests/install.js` for the
+positive installer gates.
 
 ```sh
 # From the promotion checkout, not source-only dev:

@@ -1,3 +1,4 @@
+import { assignmentStates } from './assignment-state.ts';
 // Dependency map renderer (Designer-owned). Shared by the board and the right rail.
 // Every recorded string lands through textContent. Geometry comes from the frame owner's full-plan
 // layout and is never recomputed or filtered here: filters only hide cards/arrows in place.
@@ -6,11 +7,12 @@
 // persistent per-frame live region. Without one it stays the S2 read-only, natively scrolled view.
 import { DependencyMap, mapReadingKey, type MapClaim, type MapSnapshot, type MapPicture } from './dependency-map.ts';
 import { DependencyMapLayout, type MapLayout } from './dependency-map-layout.ts';
-import type { DerivedTask } from './dependency-derivation.ts';
+import { prerequisiteKey, type DerivedTask } from './dependency-derivation.ts';
 import { DependencyMapInteraction, MAP_PANEL, MAP_TOUCH, MAP_ZOOM, fitProjection, mapPanelWidth, mapAnnouncementText, type MapAnnouncement, type MapInteractionCommand, type MapInteractionEvent, type MapInteractionState } from './dependency-map-interaction.ts';
 import { mapAttribution } from './dependency-map-attribution.ts';
-import { button, el, recordedLabel, revealCurrentTask, testid } from './components.ts';
-import type { ViewContext } from './app.ts';
+import { appendCompletionResults, button, el, recordedLabel, revealCurrentTask, testid } from './components.ts';
+import { canAssumeCompletion, completionOutcomes } from './completion-preview.ts';
+import type { ReadingView, ViewContext } from './app.ts';
 import type { Census } from './census.ts';
 import type { RunsPanel } from './runs.ts';
 import type { RunRequest } from '../../shared/subagent-runs.ts';
@@ -19,6 +21,7 @@ import { resolveLanguage, type InterfaceLanguage } from './i18n.ts';
 import { formatCount } from './format.ts';
 import { canOpen, coverageFor, EMPTY_LIVE, sessionLabel } from './live.ts';
 import { itemNeedsYou, showsLiveness, statusMatch, type BlockerView, type ItemView, type PlanView, type StatusFilter } from './model.ts';
+import { childTaskProgress, type ChildNeedsYou } from './child-plan-progress.ts';
 import type { MapTaskAttribution } from './dependency-map-attribution.ts';
 
 /** The frame's interaction controller, as the view sees it. The controller lives outside the root. */
@@ -32,11 +35,14 @@ export interface MapInteractionBinding {
 }
 
 export interface DependencyMapViewInput extends MapSnapshot {
+  reading?: ReadingView;
+  assignmentLine?: (id: string) => string | null;
   /** Created by the shell for this paint, mounted here rather than moved after attachment. */
   viewSwitch?: HTMLElement;
   /** Existing source/host navigation gate; called only for a proven running assignee. */
   sessionAction?: (sessionId: string) => HTMLElement | null;
   language?: InterfaceLanguage;
+  childNeedsYou?: ChildNeedsYou;
   /** Frame-local, revision-bound assignment/link/report and live-session proof; never layout input.
    * Absent (map or task entry): provenance/activity unavailable, never “unassigned”. Only a proven
    * live entry on a current picture permits the session-only “Assigned session active now”. */
@@ -84,6 +90,45 @@ export interface DependencyMapViewInput extends MapSnapshot {
    */
   coarse?: boolean;
 }
+const PREVIEW_COPY = {
+  en: {
+    start: 'Preview completion',
+    exit: 'Exit preview',
+    guide: 'Read-only preview · Select unfinished cards to add or remove them.',
+    results: 'Preview details',
+    keys: 'Arrow keys move · Enter or Space toggles a task · Esc exits preview · F fits · + / − zoom',
+    arrows: 'Dashed arrows show assumed prerequisites. Bold solid arrows show prerequisites still needed.',
+    assumed: 'Assumed complete',
+    ready: 'Would become ready',
+    remaining: 'Still needed',
+    waiting: 'Still waiting',
+  },
+  ru: {
+    start: 'Предпросмотр завершения',
+    exit: 'Закрыть предпросмотр',
+    guide: 'Предпросмотр без изменений · Выбирайте незавершённые задачи, чтобы добавить или убрать их.',
+    results: 'Подробности предпросмотра',
+    keys: 'Стрелки — переход · Enter или пробел — добавить или убрать задачу · Esc — выход · F — весь граф · + / − — масштаб',
+    arrows: 'Пунктир показывает условно завершённые задачи. Жирные сплошные стрелки показывают зависимости, которые ещё нужно выполнить.',
+    assumed: 'Условно завершена',
+    ready: 'Станет готова',
+    remaining: 'Ещё требуется',
+    waiting: 'Ещё ожидает',
+  },
+  'zh-CN': {
+    start: '预览完成效果',
+    exit: '退出预览',
+    guide: '只读预览 · 选择未完成的任务卡片即可添加或移除。',
+    results: '预览详情',
+    keys: '方向键移动 · 回车或空格添加或移除任务 · Esc 退出预览 · F 全图 · + / − 缩放',
+    arrows: '虚线箭头表示假设已完成的前置任务，粗实线箭头表示仍需完成的前置任务。',
+    assumed: '假设已完成',
+    ready: '将就绪',
+    remaining: '仍需完成',
+    waiting: '仍在等待',
+  },
+};
+const INCOMPLETE_PREREQUISITES = { en: 'Prerequisite information is incomplete.', ru: 'Сведения о зависимостях неполны.', 'zh-CN': '前置任务信息不完整。' };
 /** The host's pointer hint when it is one the phone layout accepts ('coarse' or 'fine'), else null.
  * Same rule as `applyDeviceHooks`, so the map and the root `data-device-pointer` hook always agree. */
 const pointerHint = (device: ViewContext<unknown>['device']): 'coarse' | 'fine' | null => {
@@ -353,6 +398,15 @@ function mapCount(n: number, kind: keyof typeof EN.counts, language: InterfaceLa
 }
 /** World padding around the full-plan layout; slot coordinates (data-x/y) stay unpadded. */
 const PAD = 28;
+
+function singleTouchRow(layout: MapLayout, coarse = false) {
+  return coarse && layout.height === layout.metrics.height;
+}
+
+function mapFitLimit(frame: 'board' | 'rail', layout: MapLayout, coarse = false) {
+  // Magnifying a short row to fill the rail would consume its background pan area.
+  return frame === 'board' || singleTouchRow(layout, coarse) ? MAP_ZOOM.fit : MAP_ZOOM.max;
+}
 const SVG = 'http://www.w3.org/2000/svg';
 let instances = 0;
 
@@ -416,6 +470,7 @@ const ICONS = {
   'zoom-in': 'M3.5 8h9M8 3.5v9',
   fit: 'M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10',
   current: 'M8 1.5v2.5M8 12v2.5M1.5 8H4M12 8h2.5M11 8a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
+  follow: 'M2 7.5 14 2l-5.5 12-1.3-5.2L2 7.5z',
   left: 'M9.5 3.5 5 8l4.5 4.5',
   right: 'M6.5 3.5 11 8l-4.5 4.5',
   up: 'M3.5 9.5 8 5l4.5 4.5',
@@ -494,7 +549,10 @@ export function mapMotionPermitted(snapshot: Pick<MapSnapshot, 'state' | 'curren
 /** A waiting task's direct recorded prerequisites, each counted once (hidden by filters or not). */
 export function prerequisiteCounts(fact: Pick<DerivedTask, 'prerequisites'> | undefined) {
   const seen = new Map<string, DerivedTask['prerequisites'][number]>();
-  for (const p of fact?.prerequisites ?? []) if (!seen.has(p.id)) seen.set(p.id, p);
+  for (const p of fact?.prerequisites ?? []) {
+    const key = prerequisiteKey(p);
+    if (!seen.has(key)) seen.set(key, p);
+  }
   const all = [...seen.values()];
   const task = (s: Status) => all.filter(p => p.kind === 'task' && p.status === s).length;
   return { unfinished: all.filter(p => p.kind !== 'task' || p.status !== 'done').length, working: task('working'), blocked: task('blocked') };
@@ -510,6 +568,12 @@ function mark(kind: Mark) {
   m.dataset.mark = kind;
   m.setAttribute('aria-hidden', 'true');
   return m;
+}
+
+export function missingMapPreviewFocus(root: HTMLElement, id: string): HTMLElement | null {
+  if (!id.startsWith('map-preview-')) return null;
+  return root.querySelector<HTMLElement>('.ap-map-card[tabindex="0"]')
+    ?? root.querySelector<HTMLElement>('[data-testid="plan-view-map"] button');
 }
 
 /** Preserve the focused card across the owner's root commit, not merely its focus key.
@@ -636,6 +700,7 @@ export function createDependencyMapView(): DependencyMapView {
   }
   function applyViewport() {
     const b = binding(); if (!b || !worldNode) return;
+    regionNode?.querySelector('[data-testid="map-follow-working"]')?.setAttribute('aria-pressed', String(!!b.state().following));
     const t = b.state().transform;
     // Slot coordinates are unpadded; the world carries PAD of padding on every side.
     worldNode.style.transform = `translate(${t.x - PAD * t.zoom}px,${t.y - PAD * t.zoom}px) scale(${t.zoom})`;
@@ -823,9 +888,15 @@ export function createDependencyMapView(): DependencyMapView {
     region.removeAttribute('aria-labelledby');
     region.setAttribute('aria-label', `${plan.title}. ${count(tasks.length, 'task')}. ${c.stateCounts(stateCount('pending'), stateCount('working'), stateCount('blocked'), stateCount('done'), stateCount('skipped'))}`);
     const bound = p.detail.snapshot?.identity.binding;
-    const stateWord = (item: ItemView, kind: Mark) => plan.lifecycle === 'active' && v.current && bound?.verified && bound.sourceId === plan.sourceId && itemNeedsYou(plan, item) ? c.needsYou : marks[kind];
+    const needsYou = (item: ItemView) => plan.lifecycle === 'active' && v.current && bound?.verified && bound.sourceId === plan.sourceId && itemNeedsYou(plan, item);
+    const stateWord = (item: ItemView, kind: Mark) => needsYou(item) ? c.needsYou : marks[kind];
     const facts = v.facts?.tasks;
-    const active = plan.lifecycle === 'active';
+    const childRows = new Map(p.detail.detail.relations?.children?.rows.map(r => [r.item, r]));
+    const childProgress = (id: string) => {
+      const child = childRows.get(id);
+      return child && childTaskProgress(v.current ? child : { ...child, observed: null }, plan.sourceId, language, v.childNeedsYou);
+    };
+    const active = plan.lifecycle === 'active' && plan.cleanup?.state !== 'archived';
     const guidance = active && v.current;
     const ancestors = (id: string) => {
       const out: ItemView[] = []; const seen = new Set<string>([id]);
@@ -850,9 +921,39 @@ export function createDependencyMapView(): DependencyMapView {
     const inCount = new Map<string, number>(), outCount = new Map<string, number>(), hiddenRelCount = new Map<string, number>();
     const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
     for (const [a, z] of edges) { bump(outCount, a); bump(inCount, z); if (visible.has(a) !== visible.has(z)) bump(hiddenRelCount, visible.has(a) ? a : z); }
-    const anyRecorded = items.some(i => i.dependencies?.length);
+    const relations = p.detail.detail.relations;
+    const reading = v.reading;
+    const previewAvailable = guidance && reading && facts && relations?.coverage === 'complete'
+      && tasks.filter(i => canAssumeCompletion(i.status)).length >= 2;
+    const saved = reading?.preview;
+    const assumed = previewAvailable && saved?.revision === plan.revision && saved.token === relations.token
+      ? new Set(saved.selected) : null;
+    const outcomes = assumed && facts ? completionOutcomes(facts, assumed) : null;
+    const newlyReady = new Set(outcomes?.ready);
+    const remaining = new Set<string>();
+    for (const wait of outcomes?.waiting.values() ?? []) {
+      for (const pr of wait.prerequisites) if (pr.kind === 'task' && !pr.plan) remaining.add(pr.id);
+    }
+    const previewCopy = PREVIEW_COPY[language];
+    const exitPreview = () => reading?.set({ preview: null }, root => {
+      const target = root.querySelector<HTMLElement>('.ap-map-card[tabindex="0"]') ?? root.querySelector<HTMLElement>('[data-testid="map-preview-start"] button');
+      target?.focus({ preventScroll: true });
+    });
+    const setAssumed = (ids: string[], focusCard = false) => {
+      if (!previewAvailable) return;
+      reading.set({ preview: { revision: plan.revision, token: relations.token, selected: ids } }, focusCard
+        ? root => root.querySelector<HTMLElement>('.ap-map-card[tabindex="0"]')?.focus({ preventScroll: true }) : undefined);
+    };
+    const externalPrereqs = relations?.requires ?? [];
+    const externalDependents = relations?.requiredBy ?? [];
+    const hasExternal = externalPrereqs.length > 0;
+    const unknownLabel = { en: 'Unknown', ru: 'Неизвестно', 'zh-CN': '未知' }[language];
+    const incompleteLabel = INCOMPLETE_PREREQUISITES[language];
+    const externalKey = (endpoint: { plan: string; item: string }) => `${plan.sourceId}/${endpoint.plan}/${endpoint.item}`;
+    const anyRecorded = hasExternal || items.some(i => i.dependencies?.length);
     const groupOwned = groups.filter(g => g.dependencies?.length);
     const unlocking = (id: string) => guidance && byId.get(id)?.status !== 'skipped' ? [...facts?.get(id)?.unlocksNext ?? []] : [];
+    const externalUnlocking = (id: string) => guidance && byId.get(id)?.status !== 'skipped' ? facts?.get(id)?.externalUnlocks?.map(externalKey) ?? [] : [];
     const titleOf = (id: string) => byId.get(id)?.title ?? id;
     const sessionName = v.label ?? ((sid: string) => sessionLabel(sid, EMPTY_LIVE, language));
     const copies = new Map<string, MapAttributionCopy>();
@@ -863,10 +964,10 @@ export function createDependencyMapView(): DependencyMapView {
     };
     const selected = v.selected && byId.get(v.selected)?.kind === 'task' ? byId.get(v.selected)! : null;
     // Upstream/downstream emphasis: fresh on-demand closure walks for the selection only.
-    const upstreamSet = selected && layout ? v.facts?.upstream(selected.id) ?? null : null;
-    const downstreamSet = selected && layout ? v.facts?.downstream(selected.id) ?? null : null;
+    const upstreamSet = !assumed && selected && layout ? v.facts?.upstream(selected.id) ?? null : null;
+    const downstreamSet = !assumed && selected && layout ? v.facts?.downstream(selected.id) ?? null : null;
     const related = (id: string) => upstreamSet?.has(id) ? 'upstream' : downstreamSet?.has(id) ? 'downstream' : null;
-    const highlight = !!selected && visible.has(selected.id);
+    const highlight = !assumed && !!selected && visible.has(selected.id);
     if (highlight) region.dataset.highlight = 'true';
     const roving = b ? st!.roving && visible.has(st!.roving) ? st!.roving : layout?.order.find(id => visible.has(id)) ?? null : null;
 
@@ -904,8 +1005,9 @@ export function createDependencyMapView(): DependencyMapView {
     // A taskless plan keeps its explanation AND the dependency statement that is true for it: D5's exact
     // sentence when nothing records prerequisites; group-owned prerequisites get the task-to-task wording.
     if (!tasks.length) context.append(groups.length ? c.groupsOnly : c.noTasksYet);
-    if (!anyRecorded) context.append(el('strong', '', c.noPrerequisites), tasks.length ? c.listOrder : '.');
-    else if (!edges.length) context.append(el('strong', '', c.noTaskPrerequisites), c.groupArrows);
+    if (relations === null || relations?.coverage === 'partial') context.append(el('strong', '', incompleteLabel));
+    else if (!anyRecorded) context.append(el('strong', '', c.noPrerequisites), tasks.length ? c.listOrder : '.');
+    else if (!edges.length && !hasExternal) context.append(el('strong', '', c.noTaskPrerequisites), c.groupArrows);
     else context.hidden = true;
     head.append(state, context);
     head.hidden = v.current && v.state === 'ready' && context.hidden;
@@ -961,7 +1063,9 @@ export function createDependencyMapView(): DependencyMapView {
     let world: HTMLElement | null = null;
     let toolbar: HTMLElement | null = null;
     if (layout && b) {
-      const content = layout.order.length ? Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 32) : 180;
+      // Leave a finger-sized strip on either side of a lone row for a background pan.
+      const verticalInset = singleTouchRow(layout, v.coarse) ? 48 : 16;
+      const content = layout.order.length ? Math.ceil(layout.height * (v.coarse ? 1 : MAP_ZOOM.readable) + 2 * verticalInset) : 180;
       // The rail has a host-sized viewport (only Work Status requests height sync).
       // CSS clamp's minimum wins even when 60vh is below 320px on a short rail.
       viewport.style.height = v.frame === 'rail' && !v.coarse
@@ -993,7 +1097,13 @@ export function createDependencyMapView(): DependencyMapView {
       const fit = tool('map-fit-all', 'fit', c.fit, () => binding()?.dispatch({ type: 'fit' }));
       const current = tool('map-focus-current', 'current', c.current, () => binding()?.dispatch({ type: 'current' }));
       if (v.viewSwitch) toolbar.append(v.viewSwitch);
-      toolbar.append(zoomSet, fit, current, zoomNode);
+      const followLabel = { en: 'Follow work', ru: 'Следить за работой', 'zh-CN': '跟随工作' }[language];
+      const follow = tool('map-follow-working', 'follow', followLabel, () => binding()?.dispatch({ type: 'follow' }), true);
+      follow.setAttribute('aria-label', followLabel);
+      follow.title = followLabel;
+      follow.setAttribute('aria-pressed', String(!!st!.following));
+      follow.disabled = !guidance;
+      toolbar.append(zoomSet, fit, current, follow, zoomNode);
       stage.append(toolbar);
 
       // Keys only while the canvas (a card or the empty target) owns focus; never modified/browser keys.
@@ -1002,6 +1112,7 @@ export function createDependencyMapView(): DependencyMapView {
         const canvas = target === viewport || target.classList.contains('ap-map-card');
         if (!bb || !canvas || e.defaultPrevented || e.isComposing) return;
         const modified = e.ctrlKey || e.metaKey || e.altKey || (e.shiftKey && e.key.startsWith('Arrow'));
+        if (assumed && !modified && e.key === 'Escape') { e.preventDefault(); exitPreview(); return; }
         if (!bb.dispatch({ type: 'key', key: e.key, canvas, modified, editable: false })) return;
         e.preventDefault();
         if (e.key === '+' || e.key === '-') { zoomFeedback(); announce(`${c.zoom(zoomText(bb.state().transform.zoom, language))}${sentenceEnd}`); }
@@ -1097,7 +1208,7 @@ export function createDependencyMapView(): DependencyMapView {
       flowLayer.setAttribute('class', 'ap-map-edges ap-map-flows');
       for (const k of ['width', 'height', 'viewBox']) flowLayer.setAttribute(k, svg.getAttribute(k)!);
       flowLayer.setAttribute('aria-hidden', 'true'); flowLayer.setAttribute('focusable', 'false');
-      const cues = arrowCuesEligible(plan, v);
+      const cues = !assumed && arrowCuesEligible(plan, v);
       // Spread ports along card sides so converging arrowheads stay distinguishable.
       const ports = (side: 0 | 1) => {
         const by = new Map<string, string[]>();
@@ -1134,7 +1245,11 @@ export function createDependencyMapView(): DependencyMapView {
         const path = document.createElementNS(SVG, 'path');
         path.setAttribute('class', 'ap-map-edge');
         path.dataset.tone = tone;
-        if (prereq === 'skipped') path.dataset.skipped = 'true';
+        if (outcomes && (newlyReady.has(to) || outcomes.waiting.has(to))) {
+          if (assumed?.has(from)) path.dataset.preview = 'assumed';
+          else if (remaining.has(from) && prereq !== 'done') path.dataset.preview = 'remaining';
+        }
+        if (!assumed && prereq === 'skipped') path.dataset.skipped = 'true';
         if (cue) path.dataset.arrow = cue;
         path.setAttribute('data-from', from); path.setAttribute('data-to', to);
         path.setAttribute('d', d);
@@ -1166,26 +1281,35 @@ export function createDependencyMapView(): DependencyMapView {
         if (!visible.has(id)) continue;
         const i = byId.get(id), slot = layout.positions.get(id);
         if (!i || !slot) continue;
-        const fact = facts?.get(id), kind = markOf(i, fact, guidance), unlocks = unlocking(id);
+        const fact = facts?.get(id), kind = markOf(i, fact, guidance), unlocks = [...unlocking(id), ...externalUnlocking(id)];
         const card = testid(el('button', 'ap-map-card'), `map-card-${id}`);
         card.type = 'button';
         Object.assign(card.dataset, { task: id, x: String(slot.x), y: String(slot.y), status: i.status, readiness: guidance ? fact?.group ?? '' : '', unlocks: unlocks.join(','), mark: kind });
         if (selected?.id === id) card.setAttribute('aria-current', 'true');
+        const previewRole = assumed?.has(id) ? 'assumed' : newlyReady.has(id) ? 'ready'
+          : remaining.has(id) ? 'remaining' : outcomes?.waiting.has(id) ? 'waiting' : null;
+        if (previewRole) card.dataset.preview = previewRole;
+        if (assumed && canAssumeCompletion(i.status)) card.setAttribute('aria-pressed', String(assumed.has(id)));
         const rel = highlight ? related(id) : null;
         if (rel) card.dataset.related = rel;
         if (b) card.tabIndex = id === roving ? 0 : -1;
         Object.assign(card.style, { left: `${slot.x + PAD}px`, top: `${slot.y + PAD}px`, width: `${m.width}px`, height: `${m.height}px` });
         const path = groupPath(id);
-        const prereqs = inCount.get(id) ?? 0, dependents = outCount.get(id) ?? 0, hiddenRel = hiddenRelCount.get(id) ?? 0;
+        const prereqs = (inCount.get(id) ?? 0) + externalPrereqs.filter(r => r.item === id).length;
+        const dependents = (outCount.get(id) ?? 0) + externalDependents.filter(r => r.item === id).length;
+        const hiddenRel = hiddenRelCount.get(id) ?? 0;
         const statusRow = el('span', 'ap-map-card-status');
         statusRow.append(mark(kind), el('span', 'ap-map-card-word', stateWord(i, kind)));
         const title = el('span', 'ap-map-card-title', i.title);
         // A proven running session gets one line without taking the title's second line.
         const who = attributionOf(id);
         card.dataset.attribution = who.kind;
-        if (who.live) card.dataset.live = who.live.kind;
-        card.append(statusRow, title);
-        if (who.live && who.session) {
+        card.append(title, statusRow);
+        const child = childProgress(id);
+        const assigned = v.current ? v.assignmentLine?.(id) : null;
+        const runMark = assigned ? null : who.live;
+        if (runMark) card.dataset.live = runMark.kind;
+        if (assigned || (runMark && who.session)) {
           card.dataset.who = '';
           const line = testid(el('span', 'ap-map-card-who'), `map-card-who-${id}`);
           line.dataset.attribution = who.kind;
@@ -1193,20 +1317,30 @@ export function createDependencyMapView(): DependencyMapView {
           // Session activity: a small square (status marks are round) placed on the assigned SESSION's
           // name, never beside the task's status words. Inline in this fixed line, so it moves nothing
           // else; its words are in the card's name and the inspector.
-          if (who.live && who.session) {
+          if (runMark && who.session) {
             const live = testid(el('span', 'ap-map-live-mark'), `map-card-live-${id}`);
-            live.dataset.live = who.live.kind; live.setAttribute('aria-hidden', 'true');
-            text.append(live, who.session);
+            live.dataset.live = runMark.kind; live.setAttribute('aria-hidden', 'true');
+            text.append(live);
           }
+          text.append(assigned ?? who.session ?? '');
           line.append(text);
           card.append(line);
         }
+        if (child) card.append(testid(el('span', 'ap-map-card-child', `${child.label}: ${child.value}`), `map-child-plan-${id}`));
+        // Use the spare metadata line for an unambiguous local prerequisite on a phone.
+        // Assigned work, live sessions and child-plan progress retain their existing space.
+        const dependency = i.dependencies?.[0];
+        const namedPrerequisite = v.coarse && guidance && (i.status === 'working' || needsYou(i))
+          && !assigned && !runMark && !child && prereqs === 1 && dependency && visible.has(dependency)
+          ? titleOf(dependency) : null;
+        if (namedPrerequisite) card.append(el('span', 'ap-map-card-prerequisite', `← ${namedPrerequisite}`));
         // The card's name is what a screen reader speaks when a selection focuses it (the map
         // announcer then stays quiet), so it carries title, state and direct counts in full.
         const name = [
-          i.title, stateWord(i, kind), who.live ? who.session ?? '' : '', who.live ? c.sessionOnly(who.live.text) : '',
+          i.title, stateWord(i, kind), previewRole && previewCopy[previewRole], child && `${child.label}: ${child.value}`, assigned ?? (runMark ? who.session ?? '' : ''), runMark ? c.sessionOnly(runMark.text) : '',
           path.length ? c.groupPath(path.join(' › ')) : '',
           c.direct(count(prereqs, 'prerequisite'), count(dependents, 'dependent')),
+          namedPrerequisite && `${c.prerequisites}: ${namedPrerequisite}`,
           hiddenRel ? c.hiddenRelated(count(hiddenRel, 'related')) : '',
           unlocks.length ? c.unlocksFor(count(unlocks.length, 'task')) : '',
         ].filter(Boolean).join(language === 'zh-CN' ? '。' : '. ');
@@ -1217,14 +1351,21 @@ export function createDependencyMapView(): DependencyMapView {
         card.onclick = e => {
           // The click a browser may still deliver after a finger panned or pinched is not a tap.
           if (b && suppressTap && e.detail > 0) { suppressTap = false; pointerFocused = null; return; }
+          if (assumed && canAssumeCompletion(i.status)) {
+            const next = new Set(reading?.current()?.preview?.selected);
+            if (next.has(id)) next.delete(id); else next.add(id);
+            setAssumed([...next]);
+          }
           if (b) b.dispatch({ type: 'select', id }); else v.onSelect(id); pointerFocused = null;
         };
         world.append(card);
         // Chain tag: a label on the card's top edge, outside its clipped content, so it never competes
         // with status words or chips. Decorative: the card's name carries the same words.
-        if (rel) {
-          const tag = el('span', 'ap-map-card-rel', rel === 'upstream' ? c.upstream : c.downstream);
-          tag.dataset.related = rel; tag.setAttribute('aria-hidden', 'true');
+        if (rel || previewRole) {
+          const tag = el('span', 'ap-map-card-rel', previewRole ? previewCopy[previewRole] : rel === 'upstream' ? c.upstream : c.downstream);
+          if (rel) tag.dataset.related = rel;
+          if (previewRole) tag.dataset.preview = previewRole;
+          tag.setAttribute('aria-hidden', 'true');
           Object.assign(tag.style, { left: `${slot.x + PAD + m.width - 10}px`, top: `${slot.y + PAD - 8}px` });
           world.append(tag);
         }
@@ -1248,8 +1389,21 @@ export function createDependencyMapView(): DependencyMapView {
     }
     // Wide board: the canvas and the selection panel share one positioned box (the panel sits over
     // the canvas's right edge, after the canvas in DOM and Tab order); otherwise the inspector stacks.
+    if (assumed) {
+      const bar = testid(el('div', 'ap-map-preview-bar'), 'map-preview');
+      bar.append(el('span', 'ap-note', previewCopy.guide));
+      button(bar, 'map-preview-exit', previewCopy.exit, exitPreview, 'ghost');
+      stage.append(bar);
+    }
     const canvasBox = panel ? el('div', 'ap-map-canvas') : null;
     if (canvasBox) { canvasBox.append(viewport); stage.append(canvasBox); } else stage.append(viewport);
+    if (assumed && outcomes) {
+      const details = testid(el('details', 'ap-map-preview-results'), 'map-preview-results');
+      const summary = el('summary', '', previewCopy.results);
+      details.append(summary, el('p', 'ap-note', [previewCopy.assumed, ...[...assumed].map(titleOf)].join(' · ')));
+      appendCompletionResults(details, outcomes, titleOf, language);
+      stage.append(details);
+    }
     body.append(stage);
 
     // ── Inspector: literal text only; relationships are explicit records, never inferred.
@@ -1293,10 +1447,15 @@ export function createDependencyMapView(): DependencyMapView {
       status.append(mark(kind), el('span', 'ap-map-card-word', stateWord(selected, kind)));
       if (!visible.has(id)) status.append(el('span', 'ap-map-tag', c.hidden));
       inspector.append(status, el('p', 'ap-map-inspector-title', selected.title));
-      const explain = readinessText(selected, fact, guidance, active, titleOf, arrowCuesEligible(plan, v), language);
+      if (!assumed && previewAvailable && canAssumeCompletion(selected.status)) {
+        button(inspector, 'map-preview-start', previewCopy.start, () => setAssumed([id], true), 'ghost');
+      }
+      const explain = readinessText(selected, fact, guidance, active, titleOf, !assumed && arrowCuesEligible(plan, v), language);
       if (explain) inspector.append(el('p', 'ap-note', explain));
       const factsList = el('dl', 'ap-map-facts');
       const fact2 = (label: string, value: string | Node) => { const d = el('div'); d.append(el('dt', '', label)); const dd = el('dd'); dd.append(value); d.append(dd); factsList.append(d); };
+      const child = childProgress(id);
+      if (child) fact2(child.label, testid(el('span', '', child.value), `map-child-fact-${id}`));
       const path = groupPath(id);
       if (selected.status === 'blocked') {
         const bl = selected.reportedBlocker;
@@ -1334,11 +1493,13 @@ export function createDependencyMapView(): DependencyMapView {
         if (open) ws.append(open);
         inspector.append(ws);
       }
-      const relationList = (label: string, ids: readonly string[], none: string, testId: string, kindOf: 'upstream' | 'downstream') => {
+      const relationList = (label: string, ids: readonly string[], none: string, testId: string, kindOf: 'upstream' | 'downstream',
+        stubs: { key: string; status: Status | null }[]) => {
         const sec = testid(el('div', 'ap-map-rel'), testId);
         sec.dataset.related = kindOf;
-        sec.append(el('h4', 'ap-map-rel-h', `${label} (${mapNumber(ids.length, language)})`));
-        if (!ids.length) { sec.append(el('p', 'ap-note', none)); return sec; }
+        const count = ids.length + stubs.length;
+        sec.append(el('h4', 'ap-map-rel-h', `${label} (${mapNumber(count, language)})`));
+        if (!count) { sec.append(el('p', 'ap-note', none)); return sec; }
         const ul = el('ul', 'ap-map-rel-list');
         for (const rid of ids) {
           const r = byId.get(rid); if (!r) continue;
@@ -1362,19 +1523,27 @@ export function createDependencyMapView(): DependencyMapView {
           };
           li.append(btn); ul.append(li);
         }
+        for (const stub of stubs) {
+          const li = testid(el('li', 'ap-map-rel-text'), 'map-external-stub');
+          li.dataset.depState = stub.status ?? 'unknown';
+          li.append(el('span', 'ap-map-rel-title', stub.key), el('span', 'ap-map-rel-sub', stub.status ? marks[stub.status] : unknownLabel));
+          ul.append(li);
+        }
         sec.append(ul);
         return sec;
       };
       const upstream = layout ? edges.filter(([, b]) => b === id).map(([a]) => a) : [];
       const downstream = layout ? edges.filter(([a]) => a === id).map(([, b]) => b) : [];
       const order = (ids: string[]) => layout ? layout.order.filter(n => ids.includes(n)) : ids;
-      inspector.append(relationList(c.prerequisites, order(upstream), c.none, 'map-prerequisites', 'upstream'));
-      inspector.append(relationList(c.dependents, order(downstream), c.noDependents, 'map-dependents', 'downstream'));
-      const unlocks = unlocking(id);
+      inspector.append(relationList(c.prerequisites, order(upstream), relations === null || relations?.coverage === 'partial' ? incompleteLabel : c.none, 'map-prerequisites', 'upstream',
+        externalPrereqs.filter(r => r.item === id).map(r => ({ key: externalKey(r.target), status: v.current ? r.observed?.status ?? null : null }))));
+      inspector.append(relationList(c.dependents, order(downstream), c.noDependents, 'map-dependents', 'downstream',
+        externalDependents.filter(r => r.item === id).map(r => ({ key: externalKey(r.dependent), status: v.current ? r.observed?.status ?? null : null }))));
+      const unlocks = [...order(unlocking(id)).map(titleOf), ...externalUnlocking(id)];
       if (unlocks.length) {
         const u = testid(el('div', 'ap-map-rel'), 'map-unlocks');
         u.append(el('h4', 'ap-map-rel-h', c.unlocks));
-        u.append(el('p', 'ap-note', c.unlockHelp(order(unlocks).map(titleOf).join('; '))));
+        u.append(el('p', 'ap-note', c.unlockHelp(unlocks.join('; '))));
         inspector.append(u);
       }
       // Ancestor groups' own recorded prerequisites: labelled group metadata, never task arrows.
@@ -1403,11 +1572,11 @@ export function createDependencyMapView(): DependencyMapView {
     help.append(summaryHelp);
     const helpBody = el('div', 'ap-map-help-body');
     if (b) {
-      helpBody.append(el('p', 'ap-map-keys', c.keys));
+      helpBody.append(el('p', 'ap-map-keys', assumed ? previewCopy.keys : c.keys));
       if (v.coarse) helpBody.append(testid(el('p', '', c.touchHelp), 'map-touch-help'));
     }
     helpBody.append(controls, el('p', '', c.arrows));
-    helpBody.append(testid(el('p', '', c.arrowKey), 'map-arrow-key'));
+    helpBody.append(testid(el('p', '', assumed ? previewCopy.arrows : c.arrowKey), 'map-arrow-key'));
     help.append(helpBody);
     // Do not collapse on pointerdown: the in-flow disclosure would move the pressed control
     // before pointerup. A click has a fixed target; for canceled/non-click gestures close after
@@ -1430,7 +1599,7 @@ export function createDependencyMapView(): DependencyMapView {
     removeHelpListeners = () => { doc.removeEventListener('pointerdown', onOutsideDown, true); doc.removeEventListener('pointerup', onOutsideUp, true); doc.removeEventListener('pointercancel', onOutsideCancel, true); doc.removeEventListener('click', onOutsideClick, true); help.removeEventListener('keydown', onHelpKey); };
     helpNode = help; helpIdentity = identity;
     if (toolbar) toolbar.append(help); else region.prepend(help);
-    if (layout && b && st && st.transform.zoom > fitProjection(layout, [...visible], { width: viewportNode?.clientWidth || 320, height: viewportNode?.clientHeight || 300 }, 16, v.frame === 'board' ? 1 : MAP_ZOOM.max).zoom + .001)
+    if (layout && b && st && st.transform.zoom > fitProjection(layout, [...visible], { width: viewportNode?.clientWidth || 320, height: viewportNode?.clientHeight || 300 }, 16, mapFitLimit(v.frame, layout, v.coarse)).zoom + .001)
       stage.append(testid(el('p', 'ap-note ap-map-opening-hint', c.openingHint(count(visible.size, 'task'))), 'map-opening-hint'));
     if (b) { const description = el('p', 'ap-sr', c.mapDescription); description.id = helpId; region.append(description); }
 
@@ -1552,14 +1721,14 @@ export interface MapFrame<U> {
   /** Every paint. `shown`: this frame's Map view is the one painted now. */
   sync: (vc: ViewContext<U>, plan: PlanView | null, scope: string, shown: boolean) => void;
   /** The user activated Map (call before the UI change, so focus ownership is the activated control's). */
-  enter: () => void;
+  enter: (task?: string) => void;
   /** The user left Map without a list reveal (tab or switch). */
   leave: (reveal?: boolean) => void;
   /** Explicit list task focus/reveal or pointer selection in this frame's canonical list. */
   listTargets: (article: HTMLElement) => void;
   /** Explicit task reveal from another control in this reading, without moving keyboard focus. */
   revealTask: (id: string) => boolean;
-  paint: (host: HTMLElement, vc: ViewContext<U>, input: MapFramePaint) => void;
+  paint: (host: HTMLElement, vc: ViewContext<U>, input: MapFramePaint) => { snapshot: MapSnapshot; selected: string | null };
   /** `listFocus`: the frame's List control (rail switch / board Progress tab), when nothing else took focus. */
   afterPaint: (root: HTMLElement, vc: ViewContext<U>, plan: PlanView | null, listFocus: (root: HTMLElement) => HTMLElement | null) => void;
   /**
@@ -1581,6 +1750,27 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
   let canvasWidth = 0, canvasHeight = 400, mapWidth = 0;
   let lastLayout: MapLayout | null = null, lastGraph: MapPicture['graph'] | null = null, packedWidth = 0;
   let awaitingOpeningMeasurement = false;
+  let measuredCanvas: { viewport: HTMLElement; region: HTMLElement } | null = null;
+  let measurementFrame = 0;
+  const measureCanvas = () => {
+    if (!measuredCanvas?.viewport.isConnected) return;
+    const { viewport, region } = measuredCanvas;
+    const width = viewport.clientWidth, height = viewport.clientHeight, regionWidth = region.clientWidth;
+    if (!awaitingOpeningMeasurement && width === canvasWidth && height === canvasHeight && regionWidth === mapWidth) return;
+    awaitingOpeningMeasurement = false;
+    canvasWidth = width; canvasHeight = height; mapWidth = regionWidth;
+    latest?.invalidate();
+  };
+  // A host can reveal an already-sized iframe without firing a window resize in the guest.
+  // Measure the attached canvas itself; defer observer-driven repaints out of observer delivery.
+  const canvasObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+    if (!measurementFrame) measurementFrame = requestAnimationFrame(() => { measurementFrame = 0; measureCanvas(); });
+  }) : null;
+  const stopMeasuring = () => {
+    canvasObserver?.disconnect();
+    if (measurementFrame) cancelAnimationFrame(measurementFrame);
+    measurementFrame = 0; measuredCanvas = null;
+  };
   // View as list: reveal the map's selected task once in the canonical list of the same reading.
   let reveal: { id: string | null; identity: string | null } | null = null;
   let listTransition: { frame: number; bridge: HTMLElement; tabIndex: string | null } | null = null;
@@ -1659,7 +1849,11 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       if (want && !interaction.value.active) interaction.enter(false);
       if (!want) { view.revokeMotion(); view.clearAnnouncements(); view.clearHelp(); if (interaction.value.active) interaction.leave(); map.pause(); }
     },
-    enter() { cancelListTransition(); reveal = null; interaction.enter(document.hasFocus()); },
+    enter(task) {
+      cancelListTransition(); reveal = null;
+      if (task !== undefined) interaction.listTarget(task);
+      interaction.enter(document.hasFocus());
+    },
     leave(revealTarget = false) { cancelListTransition(); reveal = null; view.revokeMotion(); view.clearAnnouncements(); view.clearHelp(); interaction.leave(revealTarget); },
     revealTask(id) {
       if (!shown || !latest || !map.value.current) return false;
@@ -1688,7 +1882,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
       // (or a list target) with the previous layout's measured height.
       awaitingOpeningMeasurement = !!layout && layout.edges.length === 0 && !interaction.value.initialFramingDone && !reusable;
       lastLayout = layout; lastGraph = graph; packedWidth = width;
-      if (layout && snapshot.picture && canvasWidth > 0 && !awaitingOpeningMeasurement) {
+      if (layout && snapshot.picture && canvasWidth > 0 && canvasHeight > 0 && !awaitingOpeningMeasurement) {
         painting = true;
         try {
           const items = snapshot.picture.detail.detail.items, guidance = snapshot.current && snapshot.picture.detail.plan.lifecycle === 'active';
@@ -1698,16 +1892,19 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
             needsYou: guidance && snapshot.picture.detail.plan.sourceId === vc.env.boundSource ? items.filter(n => itemNeedsYou(snapshot.picture!.detail.plan, n)).map(n => n.id) : [],
             ready: guidance ? [...snapshot.picture.facts.tasks].filter(([, f]) => f.group === 'ready').map(([id]) => id) : [],
             status: vc.reading?.status ?? 'all', viewport: { width: canvasWidth || CARD_METRICS.width, height: canvasHeight, cover: panel ? panel + MAP_PANEL.margin : 0 },
-            // The board's large canvas never frames past 100%; the rail keeps its framing unchanged.
-            ...(frame === 'board' ? { framingMax: MAP_ZOOM.fit } : {}),
+            framingMax: mapFitLimit(frame, layout, coarse),
             // A coarse pointer frames at full size: 75% card text is too small at arm's length.
             ...(coarse ? { readable: MAP_TOUCH.readable } : {}),
           });
         } finally { painting = false; }
       }
       const state = interaction.value;
+      const assignmentLines = snapshot.current && snapshot.picture
+        ? assignmentStates(input.plan, snapshot.picture.detail.detail, vc.env) : null;
       host.dataset.canvasWidth = String(canvasWidth);
       view.render(host, {
+        reading: vc.env.view.fresh ? vc.reading ?? undefined : undefined,
+        assignmentLine: id => assignmentLines?.get(id) ?? null,
         viewSwitch: input.viewSwitch,
         sessionAction: id => {
           const env = vc.env;
@@ -1716,22 +1913,27 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
           open.type = 'button'; open.onclick = () => env.openSession?.(id);
           return open;
         },
-        ...snapshot, language: resolveLanguage('auto', vc.env.locale), attribution, label: snapshot.picture ? recordedLabel(snapshot.picture.detail.plan, vc.env) : undefined, interaction: binding, frame, layout, panel,
+        ...snapshot, language: resolveLanguage('auto', vc.env.locale), childNeedsYou: vc.env.childNeedsYou, attribution, label: snapshot.picture ? recordedLabel(snapshot.picture.detail.plan, vc.env) : undefined, interaction: binding, frame, layout, panel,
         facts: snapshot.picture?.facts ?? null, status: vc.reading?.status ?? 'all', group: state.group, selected: state.selected,
         onSelect: id => interaction.dispatch({ type: 'select', id }), onStatus: status => interaction.dispatch({ type: 'filters', status }),
         onGroup: group => interaction.dispatch({ type: 'filters', group }), onRetry: () => { map.pause(); vc.setUi({}); vc.retry(); }, onList: () => { view.clearHelp(); interaction.leave(true); },
         motion: mapMotionPermitted(snapshot, vc.env.view, shown, document.visibilityState !== 'hidden'), coarse,
       });
+      return { snapshot, selected: state.selected };
     },
     afterPaint(root, vc, plan, listFocus) {
       latest = vc;
+      stopMeasuring();
       if (shown) {
         if (!listTransition) reveal = null; // back on Map, unless an explicit departure is crossing paint
         const viewport = root.querySelector<HTMLElement>('[data-testid="map-viewport"]');
-        const width = root.querySelector<HTMLElement>('[data-testid="map-region"]')?.clientWidth ?? 0;
-        const openingMeasured = awaitingOpeningMeasurement;
-        awaitingOpeningMeasurement = false;
-        if (viewport && (openingMeasured || viewport.clientWidth !== canvasWidth || viewport.clientHeight !== canvasHeight || width !== mapWidth)) { canvasWidth = viewport.clientWidth; canvasHeight = viewport.clientHeight; mapWidth = width; vc.invalidate(); }
+        const region = root.querySelector<HTMLElement>('[data-testid="map-region"]');
+        if (viewport && region) {
+          measuredCanvas = { viewport, region };
+          measureCanvas();
+          canvasObserver?.observe(viewport);
+          canvasObserver?.observe(region);
+        }
         return;
       }
       const r = reveal; if (!r) return;
@@ -1752,6 +1954,7 @@ export function createMapFrame<U>(frame: 'board' | 'rail', showList: (vc: ViewCo
     resetReading: forget,
     retire(reason) {
       cancelListTransition();
+      stopMeasuring();
       view.revokeMotion();
       if (reason === 'dispose') { map.dispose(); view.dispose(); interaction.reset(); shown = false; }
       else if (reason === 'hidden') { view.clearAnnouncements(); view.clearHelp(); map.pause(); interaction.leave(); }
@@ -1772,9 +1975,10 @@ export function readinessText(item: ItemView, fact: DerivedTask | undefined, gui
   const counts = prerequisiteCounts(fact), states = cues ? prerequisiteStates(counts, language) : '';
   if (fact?.group === 'ready') return fact.prerequisites.length ? c.readyDeps : c.readyNoDeps;
   if (fact?.group === 'skipped') {
-    const skipped = [...new Set(fact.prerequisites.filter(p => p.kind === 'task' && p.status === 'skipped').map(p => p.id))];
-    return c.skippedDeps(skipped.map(titleOf).join('; ')) + (states ? c.unfinishedStates(states) : '');
+    const skipped = [...new Set(fact.prerequisites.flatMap(p => p.kind === 'task' && p.status === 'skipped' ? [p.plan ? `${p.plan}/${p.id}` : titleOf(p.id)] : []))];
+    return c.skippedDeps(skipped.join('; ')) + (states ? c.unfinishedStates(states) : '');
   }
+  if (fact?.incomplete && !counts.unfinished) return INCOMPLETE_PREREQUISITES[language];
   return c.waitingStates(mapCount(counts.unfinished, 'unfinished', language), states);
 }
 

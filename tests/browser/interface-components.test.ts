@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { childPlanProgressModules } from './child-plan-progress-modules.ts';
 import * as i18n from '../../ui/shared/i18n.ts';
 import * as format from '../../ui/shared/format.ts';
 import * as model from '../../ui/shared/model.ts';
@@ -47,7 +48,7 @@ function fixture() {
     const code = ts.transpileModule(readFileSync(new URL(`../../ui/shared/${file}.ts`, import.meta.url), 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText;
-    runInNewContext(code + extra, { exports, require: (name: string) => imports[name] ?? {},
+    runInNewContext(code + extra, { exports, require: (name: string) => imports[name] ?? childPlanProgressModules[name] ?? {},
       document: { createElement: (tag: string) => new Element(tag), createElementNS: (_: string, tag: string) => new Element(tag) },
       performance: { now: () => 0 }, CSS: { escape: (s: string) => s }, HTMLButtonElement: Element, navigator: { clipboard: { writeText: (text: string) => { writes.push(text); return held.promise; } } },
     });
@@ -244,11 +245,12 @@ test('task copy preview translates labels but keeps literal facts; old completio
 test('actual expanded task facts keep mixed-language values and recorded provenance on both languages', () => {
   const { components: c } = fixture();
   const item = { id: 'a', kind: 'task', title: '<b>Original title</b>', status: 'blocked', assigneeSessionId: 'session-a',
-    dependencies: ['b'], reportedBlocker: { state: 'reported', category: 'review', reason: 'Исходная <img>причина',
+    dependencies: ['b'], discoveredFrom: 'b', reportedBlocker: { state: 'reported', category: 'review', reason: 'Исходная <img>причина',
       nextAction: 'Original <script>next</script>', mode: 'parent-relay', reporterSessionId: 'main', attributedSessionId: 'session-a' } };
   const detail = { items: [item], links: [], contributions: [] };
   const p = { plan: { key: 'source/plan', sourceId: 'source', lifecycle: 'active' }, detail,
     env: { locale: 'en', boundSource: null }, entries: new Map(), unlocks: null, who: null,
+    discoveries: new Map([['a', ['Migration follow-up']]]),
     byId: new Map([['b', { id: 'b', kind: 'task', title: 'Original prerequisite', status: 'done' }]]),
     label: (id: string) => `Original ${id}`, compareSession: null, trusted: false };
   const en = c.rowFacts(p, { item, state: 'blocked', visibility: 'match' });
@@ -261,6 +263,10 @@ test('actual expanded task facts keep mixed-language values and recorded provena
   assert.doesNotMatch(en.dl.textContent, /Asks you to/, 'a generic blocked task does not imply it needs the user');
   assert.equal(ru.text.find(([k]: string[]) => k === 'Сначала нужны')[1], `Original prerequisite (${model.statusLabel('done', 'ru')})`);
   assert.match(ru.dl.textContent, /Сведения: передан сессией Original main за Original session-a/);
+  assert.match(en.dl.textContent, /Discovered while working on.*Original prerequisite/);
+  assert.match(en.dl.textContent, /Work discovered.*Migration follow-up/);
+  assert.match(ru.dl.textContent, /Обнаружено при работе над задачей.*Original prerequisite/);
+  assert.match(ru.dl.textContent, /Обнаруженные задачи.*Migration follow-up/);
   assert.equal(en.text.length, ru.text.length, 'same set of facts, no extra export data');
 });
 

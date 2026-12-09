@@ -1,6 +1,6 @@
 {
   "name": "openchamber-agent-progress-probe",
-  "version": "1.8.0",
+  "version": "1.11.1",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -22,6 +22,7 @@
         { "id": "insert-progress-update", "label": "Insert progress update", "where": "session", "mode": "background" }
       ],
       "mentions": { "label": "Agent progress" },
+      "marks": true,
       "attach": false,
       "capabilities": ["sessions"],
       "service": { "entry": "build/service/main.js", "runtime": "host", "permissions": {} },
@@ -49,6 +50,10 @@
     "@aiworker/sdk": "2.8.1",
     "@opencode/plugin": "2.1.4",
     "markdown-it": "15.0.3"
+  },
+  "overrides": {
+    "gaxios": "7.3.1",
+    "glob": "13.0.7"
   },
   "devDependencies": {
     "@openchamber/sdk": "2.7.1",

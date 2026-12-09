@@ -1,6 +1,7 @@
 // View model shared by all three surfaces. The wire format lives only in adapter.ts.
 import { countItems } from '../../shared/progress.ts';
 import type { PlanActivityRow } from '../../shared/progress.ts';
+import type { ChildPlanRollup, PlanRelationsRead } from '../../shared/plan-relations.ts';
 import { isNeedsYou, type MainSessionKind } from '../../shared/needs-you.ts';
 import type { ChangeDigest, DigestEvents, DigestFacet, DigestFacts, DigestReason, DigestReference, DigestScope, DigestTask } from '../../shared/change-digest.ts';
 import { directoryKey } from './path.ts';
@@ -44,6 +45,7 @@ export type DocumentState = 'unbound' | 'captured' | 'denied' | 'missing' | 'mov
 export interface Counts { done: number; total: number; remaining: number; skipped: number }
 
 export interface ItemView {
+  discoveredFrom?: string;
   id: string;
   title: string;
   kind: 'group' | 'task';
@@ -126,6 +128,8 @@ export interface PlanView {
   document: DocumentRefView;
   /** Independent of agent progress revisions; absent on older services. */
   cleanup?: { state: 'visible' | 'archived'; revision: number };
+  /** Separate, optional observations of directly linked plans; never part of these counts. */
+  childPlans?: ChildPlanRollup;
   /**
    * Waiting-delegation token of this list row (shared/delegation-view.ts), independent of the
    * progress revision. Absent: not requested or not supplied; null: supplied but unreadable.
@@ -147,13 +151,17 @@ export type IntentRefusal = 'changed' | 'structure' | 'closed' | 'assignment' | 
  * was refused; `clear`: none, bound, cancelled or invalidated; `unknown`: unavailable, legacy,
  * unverifiable or unreadable evidence, which shows nothing rather than a guess.
  */
-export type IntentView =
+export type IntentNote =
   | { token: string; state: 'waiting'; taskIds: string[] }
-  | { token: string; state: 'refused'; taskIds: string[]; reason: IntentRefusal }
+  | { token: string; state: 'refused'; taskIds: string[]; reason: IntentRefusal };
+export type IntentView =
+  | IntentNote
+  | { token: string; state: 'plural'; complete: boolean; notes: Array<IntentNote & { label: string | null }> }
   | { token: string; state: 'clear' }
   | { token: string | null; state: 'unknown' };
 
 export interface PlanDetail {
+  relations?: PlanRelationsRead | null;
   key: string;
   revision: number;
   items: ItemView[];
@@ -195,7 +203,7 @@ export interface ElapsedAnchor { kind: 'exact' | 'lower-bound'; since: string; e
 export const elapsedAt = (a: ElapsedAnchor, mono: number) => a.elapsedAtRead + Math.max(0, mono - a.receivedAt);
 
 export interface DocumentBody { key: string; captureId?: number; text: string | null; historical: boolean; ref: DocumentRefView }
-export interface HistoryEntry { revision: number; structuralRevision: number; lifecycle: Lifecycle; reportedAt: string; actor?: 'user' }
+export interface HistoryEntry { counts?: Counts; revision: number; structuralRevision: number; lifecycle: Lifecycle; reportedAt: string; actor?: 'user' }
 
 export type PlanActivityAction = 'open' | 'close' | 'older' | 'newer' | 'retry';
 export type PlanActivityState = { state: 'closed' } | {
@@ -228,7 +236,7 @@ export interface StoreRead {
   multiPage?: boolean;
 }
 
-export interface HealthView { ready: boolean; sqlite: boolean; node?: string; diagnostics: string[]; planCleanup?: 1; planCleanupActive?: 1; planUserCancel?: 1; planChangeDigests?: 1; planTaskSearch?: 1; documentCaptureComparison?: 1; subagentRuns?: 1; planGraph?: 1; needsYouInbox?: 1; delegationIntent?: 1; reportedDurations?: 1 }
+export interface HealthView { planInsights?: 1; taskHistory?: 1; historyCounts?: 1; ready: boolean; sqlite: boolean; node?: string; diagnostics: string[]; planCleanup?: 1; planCleanupActive?: 1; planUserCancel?: 1; planChangeDigests?: 1; planTaskSearch?: 1; documentCaptureComparison?: 1; subagentRuns?: 1; planGraph?: 1; planRelations?: 1; childPlanProgress?: 1; needsYouInbox?: 1; delegationIntent?: 1; labelledDelegations?: 1; reportedDurations?: 1 }
 /** Canonical revision-1 graph DTO, with no presentation or detail semantics. */
 export type { PlanGraphRead, PlanGraphRequest, PlanGraphItem } from '../../shared/progress.ts';
 
@@ -267,7 +275,7 @@ export interface SearchWindowView {
 export interface SearchRequest { q: string; source: string | null; session: string | null; lifecycle: Lifecycle | null; status: ItemStatus | null; archived: 'exclude' | 'only'; limit: number; cursor: string | null }
 export interface SearchKeyView { source: string; plan: string }
 export interface SearchStateRow { source: string; plan: string; exists: boolean; revision: number | null; cleanup: { state: 'visible' | 'archived' | 'deleted'; revision: number }; turnObservation?: TurnObservationView }
-export interface SearchStateView { captureEnabled: boolean; storeId: string; binding: { sourceId: string | null; verified: boolean }; data: SearchStateRow[] }
+export interface SearchStateView { captureEnabled: boolean; storeId: string; binding: { sourceId: string | null; verified: boolean }; data: SearchStateRow[]; planRelations?: PlanRelationsRead | null }
 
 /** Frozen change-digest DTO (docs/contracts.md); lifecycles use this view's labels (finished → completed). */
 export type { DigestEvents, DigestFacet, DigestFacts, DigestReason, DigestReference, DigestScope, DigestTask };
@@ -403,7 +411,21 @@ export const ALL_PARTICIPANTS: ParticipantFilter = { kind: 'all' };
 /** Frame-local reading state of one plan detail (app.ts owns its lifetime). */
 export type ProgressState = ItemStatus | 'ready' | 'waiting';
 export type ProgressOrder = 'attention' | 'plan';
+export interface TaskReportWindow {
+  oldest: number; complete: boolean; missingAttribution: boolean; nextCursor: string | null;
+  rows: { revision: number; reportedAt: string; status: ItemStatus; before: ItemStatus | null; added: boolean; reason?: string;
+    report: { mode: 'direct' | 'parent-relay'; reporterSessionId: string; attributedSessionId: string } | null }[];
+}
+export interface HistoryMapVisit {
+  item: string; revision: number; origin: string; through: number; cleanup: number;
+  phase: 'checking' | 'opening' | 'shown' | 'removed' | 'unavailable' | 'changed' | 'returning';
+  restoreFocus?: boolean;
+}
 export interface ReadingState {
+  historyMap?: HistoryMapVisit | null;
+  taskHistory?: { cursor?: string; scope: string; item: string; result: TaskReportWindow | 'loading' | 'unavailable' } | null;
+  preview?: { revision: number; token: string; selected: string[] } | null;
+  revisionDetail?: { scope: string; revision: number; result: DigestView | 'loading' | 'unavailable' };
   status: StatusFilter; participant: ParticipantFilter; cursor: Record<JumpKind, string | null>;
   /** List-only fields; never broaden the Map's existing status predicate. */
   state?: ProgressState | null;

@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { childPlanProgressModules } from './child-plan-progress-modules.ts';
 import { resolveLanguage } from '../../ui/shared/i18n.ts';
 import * as model from '../../ui/shared/model.ts';
 import * as scope from '../../ui/shared/scope.ts';
+import * as planSelection from '../../ui/shared/plan-selection.ts';
 import * as live from '../../ui/shared/live.ts';
 import * as inbox from '../../ui/shared/inbox.ts';
 import * as defaultView from '../../ui/shared/default-view.ts';
@@ -50,10 +52,14 @@ function surfaceHarness(surface: string, overrides: Record<string, object> = {})
   const historyIntent = surface === 'page' ? `exports.historyIntent = (key,stage='detail') => { pendingTask = { key, item:'I1', title:'Fixture task', stage, origin:stage==='detail'?'history':'search' }; }; exports.surfacePanel = kind => { shell.activePanel = kind; }; exports.pendingIntent = () => pendingTask; exports.boardContext = vc => { frame = vc; };` : '';
   runInNewContext(`${js}\nObject.assign(exports, { ${exposed} });\n${historyIntent}`, { exports, document: { addEventListener() {}, getElementById: () => null }, window: frameWindow, require: (path: string) => {
     if (overrides[path]) return overrides[path];
+    if (childPlanProgressModules[path]) return childPlanProgressModules[path];
     if (path.endsWith('/app.ts')) return { startView: (value: any) => { spec = value; } };
     if (path.endsWith('/i18n.ts')) return { resolveLanguage };
     if (path.endsWith('/model.ts')) return model;
+    if (path.endsWith('/history-map-reading.ts')) return { restoreHistoryMapFocus() {}, historyMapReading: () => ({ historyNotice: () => null, map() {}, cancel() {} }) };
+    if (path.endsWith('/task-history-reading.ts')) return { taskHistoryReading: () => ({ taskPicker: () => null }) };
     if (path.endsWith('/scope.ts')) return scope;
+    if (path.endsWith('/plan-selection.ts')) return planSelection;
     if (path.endsWith('/quiet-plans.ts')) return quiet;
     if (path.endsWith('/live.ts')) return live;
     if (path.endsWith('/inbox.ts')) return inbox;
@@ -90,7 +96,7 @@ function shellContext() {
     read: { plans: [plan], binding: { verified: true }, captureEnabled: true }, health: { ready: true, planGraph: 1 },
     quiet: { hide: true }, live: live.EMPTY_LIVE, env: { locale: 'en', now: 0, live: live.EMPTY_LIVE, boundSource: plan.sourceId, unverifiedSources: new Set() },
     detailResult: () => ({ current: () => true, result: { ok: true, plan, detail: { items } } }),
-    detail: () => null, detailPlan: () => null, summary: () => null, document: () => null,
+    detail: () => null, detailPlan: () => null, summary: () => null, returnSummary: () => null, document: () => null,
   };
   return { vc, plan };
 }

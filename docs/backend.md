@@ -48,6 +48,85 @@ count four becomes two person-facing items, with both excluded tasks retained
 in List and Map. It exercises real bounded continuation, cumulative counts and a real 409
 restart as well as keyboard/pointer reading. Not native-host certification.
 
+## Session plan marks Store projection
+
+`projectSessionPlanMarks(store, bindingGeneration, now)` reads the
+controller-admitted Store in a short SQLite read transaction. The result is
+desired state, not a patch: its scope pins the current verified Store/source
+and the publisher-supplied binding generation. An absent or unverified
+binding has null scope; read errors propagate rather than looking like plan
+deletion. The projection retains neither a handle nor a cache, so an
+independent writer's next commit is visible on the next read. It accesses no
+history, host sessions, preferences or schema writes.
+
+Only a visible active plan reported less than seven elapsed days ago can win,
+and only for its same-source recorded verified owner. A current valid
+decision/review annotation reported by the top-level owner uses the shared
+`isNeedsYou` rule. Otherwise a nonempty remaining set all explicitly blocked
+is `blocked`; other eligible plans are `in-progress`. Counts exclude groups
+and skipped tasks and never combine plans. Winners rank by urgency, latest
+stored report time, then session and plan IDs, with at most 200 session-only
+targets.
+
+SQLite filters current plan metadata in primary-key order. This can examine
+the selected source's library; closed, archived, deleted and quiet plans do
+not consume candidate slots. At most 512 candidate slots and 8 MiB of full
+snapshot bodies are admitted, with UTF-8 byte checks before materialization.
+A metadata-only tail probe with no owner index cannot prove any owner
+complete if the slot cap overflows. A byte gap suppresses its owner only, so
+other complete owners can still win. Both limits emit a fixed reason on
+`agent-progress.session-plan-marks.coverage`, with no stored text or identity
+in the diagnostic. Focused disposable-Store tests cover these limits, source
+isolation, lifecycle, seven-day expiry, priority and a separate writer process.
+
+The normal service starts one publisher after listening when the host supplies
+its service callback. The publisher uses the same managed descriptor fence as
+ordinary reads but admits a separate read-only SQLite connection and never
+publishes a setup expectation. One unref'd check per second observes the
+selection and SQLite `data_version`; it projects on wake, change, a known
+winner's quiet deadline or a 30-second expiry fallback (for candidates not
+represented in the current desired set). It holds no read transaction across
+checks or callbacks. A changed input fence stops an in-flight batch before its
+next write; an unreadable projection cannot authorize sets or count as an empty
+plan library.
+
+The cached connection reruns the same filesystem admission as a fresh Store
+before reuse and each callback: the canonical directory, the database and
+each present journal/WAL/SHM must retain their expected type and privacy.
+Database and sidecar hard links are refused on all platforms; POSIX also
+requires the current owner and 0700/0600 modes. Windows checks native path
+identity and links, not POSIX mode or UID. The database header is rechecked
+without reopening SQLite. A refusal withholds writes and retires the connection
+on read; it is not evidence that existing plans disappeared. An otherwise
+valid replacement directory or database retires the old generation and
+requires a fresh Store admission. Sidecar appearance or disappearance alone
+does not identify a different Store. If SQLite removes a journal, WAL or SHM
+between filesystem checks, an exact-path missing-file error is treated as
+absence only after rechecking that sidecar. Required files and parent, privacy,
+link and volume checks do not get that exception.
+
+The publisher diffs at most 200 desired and 200 acknowledged or possibly held
+targets. It clears obsolete entries before writing current marks, including a
+binding generation change that reuses a target ID. Replacing a winner in the
+same scope needs no intermediate clear. Identical payloads cost no SDK call.
+Writes are serial and capped at 60 changes per rolling minute; ambiguous
+transport failures count conservatively and leave only the target to
+reconcile. Host rate/full refusals back off without acknowledging the write,
+and denied/ended tokens stop the publisher. There is no persisted queue,
+schedule, keepalive or publication on shutdown. Host token retirement removes
+the marks; the next normal service request rebuilds them from current state.
+The service SDK cannot read the guest's per-device language setting, so it
+uses the designer's English payload without reading or uploading preferences.
+
+`session-plan-mark-publisher.test.ts` covers selector and independent commit
+fences, quiet expiry, replacement, uncertain and late replies, rates, and the
+SDK against the isolated host's actual callback and registry. The focused
+`tests/fixtures/session-plan-marks-host.ts` journey requires the built package,
+the `v1.8.0` distribution tag, OpenChamber 2.8.2, Chromium and the independent
+OpenCode fixture CLI. It uses real host package replacement and permission
+review, a synthetic Store writer, and rendered session rows inside fresh
+loopback-only profiles. It does not exercise a paid model or a live profile.
+
 ## Deterministic large-plan QA fixture
 
 `tests/fixtures/large-plan.ts` provides `large-plan-v1`, a synthetic input sequence,
@@ -360,8 +439,10 @@ returns an honest last-admission snapshot (`starting`, `unconfigured`, `ready`,
 discovery, SQLite open or legacy inspection runs there. Unknown is never ready.
 All real Setup/store operations retain fresh fail-closed checks, descriptor
 pinning, canonical-path, link, hard-link and schema validation (plus mode checks on Linux and macOS). Read-only managed
-validation reads plain filesystem state and keeps no result across operations, never a
-TTL or process-lifetime cache. No admission work is scheduled in the background.
+validation reads plain filesystem state and keeps no admission verdict across operations,
+never a TTL or process-lifetime cache. No Setup or data-route admission is scheduled
+in the background. The separate sidebar mark reader neither updates health's admission
+snapshot nor establishes the package expectation.
 The UI explicitly requests Setup admission then re-reads health on the new
 `starting`/`refused` snapshots; old services without the state field are unchanged.
 Managed step, ordinary Setup read and ordinary capture requests run in dedicated
@@ -903,7 +984,30 @@ journal,1-second busy timeout. BEGIN IMMEDIATE mutation rechecks enabled/revisio
 validates whole batch and writes state/history/attribution/capture/receipt before
 COMMIT. Receipt is returned only after commit. Same caller/oid/semantic input
 returns original receipt; altered reuse refuses. Expected-revision conflict
-returns current revision. No automatic retry, overwrite or history pruning.
+returns current revision. No automatic mutation retry, overwrite or history pruning.
+
+### Brief Store contention
+
+The guest's ordinary progress list and detail (including a display refresh's
+plan head) can retry an explicit HTTP `503 {"error":"busy"}` once after a brief
+yield. Paging and revision restarts share that retry and the original guest
+request time budget. The owning reading generation must still be current, and
+the normal response identity, revision and paging checks still apply. A display
+head with a newer poll already queued leaves the next attempt to that poll. A
+second busy remains a busy failure with the existing Try again action, not an empty
+read. Health readiness, Setup admission and its coordination-port refusals,
+transport failures, cleanup action counting and all mutation calls do not enter
+this retry path.
+
+The companion retries only the `op:read` Store detail call, outside its failed
+transaction, within the original detail budget and after rechecking the active
+binding. It does not rerun executor initialization, session discovery, capture
+permission or any report mutation. A remaining `{"error":"busy"}` has the same
+shape as before. It is not a receipt or evidence of success or data loss.
+After contention clears, check current progress; retry unchanged input with
+the same operation ID deliberately if appropriate, or use a fresh operation
+ID and current revision for changed input. The service's wire errors, rollback
+journal and one-second SQLite busy timeout are unchanged.
 
 Capture/read happens outside the write transaction. Store revalidates revision
 and source binding inside it, so concurrent rebind/status updates cannot attach a
@@ -1615,6 +1719,7 @@ these checks did not include a real0.2.4 install/reload or establish a new perfo
 
 `service/delegation-view.ts` projects retained declaration receipts and active
 intent proof without writing. `service/server.ts` advertises `delegationIntent: 1`
+and `labelledDelegations: 1`
 from ready snapshot health without querying the Store, and attaches opted-in list
 tokens and first-detail overlays; existing inbox and
 timing options compose with it. See [the wire contract](contracts.md#waiting-delegation-projection-additive-v2-read).
@@ -1634,6 +1739,9 @@ current-assignment recovery check. A later explicit link or binding covering all
 declared tasks clears the note without rewriting the historical receipt; partial
 coverage keeps it, and unlinking restores it. Recovery changes the token so guests
 retire the old note. A newer declaration supersedes the historical refusal.
+The plural projection applies this per label, with a shared byte budget for
+the retained proof work and a bounded response. A stale or unreadable reservation
+is not eligible; known siblings may still be displayed when coverage is partial.
 
 `delegation-view-service.test.ts` covers HTTP admission, all dispositions,
 identity, refusal mapping, bounds and no-write behavior. The rendered
@@ -1646,12 +1754,15 @@ the board and narrow rail. This is not native-host certification.
 
 `plugin/delegation.ts` owns one hook pair and event subscription, forwarding
 allowlisted run observations to its focused helper. Declarations now persist in
-the same Store and existing plan receipts. There is one pending/reserved intent
-per source/parent, with no TTL or restart re-arming. Database admission order
-reserves the first supported dispatch; result arrival order cannot steal it.
-Second nonempty declarations conflict; explicit cancellation precedes replacement.
-That conflict includes a fixed parallel-dispatch hint: dispatch then link each
-verified child, or declare sequentially and wait for binding before the next.
+the same Store and existing plan receipts. The unlabelled singleton keeps its
+first-admitted dispatch semantics. The optional `delegation_labels` table
+(outside the exact `runs_*` format) holds distinct labels scoped to verified
+source and coordinator. A bounded prefix match on native `execute.before`
+`input.description` selects one declaration in the same transaction that records
+the call; `execute.after` settles only that reserved identity. Result arrival
+order cannot steal it. Both modes share the live-intent budget, have no TTL, and
+do not re-arm on restart. The older singleton table has an additive guard that
+refuses mixing modes, including an insert by a 1.9.0 writer.
 
 Structured returned identity and complete native same-source/project/location
 immediate-child ancestry are required. Unsupported aliases and text results do
@@ -1675,6 +1786,10 @@ transaction, or records a fixed refusal without losing the dispatch observation.
 Assignment is unioned with the child's current IDs. Status/reporters/counts/report
 time remain unchanged; explicit `link` and restricted-child task relay are intact.
 Capture toggles and plan closure/deletion fence intent even under old writers.
+Optional cleanup guards retire labelled authority on archive. If an older
+writer installs cleanup first, the recorded cleanup generation still fences
+the old intent on capture, replay and settlement, including after restore.
+New declarations remove those inactive rows; no archived receipt is rewritten.
 Partial registrations dispose safely, and late disposed lookups cannot publish.
 
 Receipts retain additive declaration/source/dispatch identity and fixed refusal
@@ -2044,3 +2159,70 @@ schema installation, detail traversal, capture bytes or host session reads.
 ## Plan graph read
 
 The additive revision-1 `/v1/plan-graph` contract is owned by `Store.planGraph` in one read transaction. It checks store/service binding, current progress revision and cleanup generation and projects only complete recorded graph facts. SQL CASE admission bounds the current snapshot to 8 MiB before driver materialization; invalid or oversized input fails closed. The existing 1 MiB encoded response ceiling remains authoritative, with 413 rather than a graph prefix. No history, contribution or timing scan is used, and reads do not install schema objects or mutate receipts/revisions. Capture-off and read-only legacy stores remain readable. `tests/backend/plan-graph-service.test.ts` covers authenticated real HTTP/SQLite, held replies across actual mutations, cleanup/binding conflicts, staged 1,000-item budgets and separately labelled fault-only input/output failures. See `docs/contracts.md` for the frozen DTO and error semantics.
+
+## Plan relation storage and reads
+
+`shared/plan-relations.ts` owns the shared reference format and opted-in read
+validation. `shared/plan-relation-store.ts` owns the independent
+`plan_relation_*` namespace, outside the exact-format cleanup and run
+namespaces. A capable `relate` write installs it in the same transaction as
+the revision and receipt; it is not installed by opening a store, health, or
+reading a plan. The primary key indexes outgoing references by source, local
+plan, kind and task; the incoming index selects live targets by source and
+target plan. A `child-plan` relation uses the empty target-item slot. No
+existing snapshot or history backfill
+is necessary.
+
+SQL triggers on committed structural snapshot replacement and plan deletion
+maintain endpoint continuity even for an already-open older binary. They
+remove outgoing declarations for lost local tasks and retire incoming
+target tasks without removing the dependent's wait. The delete trigger stores
+no snapshot or title of the deleted plan. Ordinary status writes and staging
+do not recertify or retire links. An archive stays unavailable until restored;
+there is no relay of status, cleanup, writes or authority between plans.
+
+The Store projects both ends in one read transaction using keyed lookups,
+an at-most 128-edge window per direction and a shared traversal budget (32
+snapshots, 8 MiB, 4,096 visits). Snapshot bytes are admitted in SQL before
+materialization; traversal verifies the combined graph and carries no graph
+across transactions. A cap or invalid graph qualifies coverage as partial
+and suppresses readiness claims. The backend and guest share the
+single-distinct-unmet rule. Composer mentions recheck the local pin and
+remote facts after assembling detail. Guests revalidate the overlay on the
+existing selected-reading refresh cadence without querying per task. When
+search replaces the list poll, its first batch can return a relation overlay
+for the selected key in the same read transaction as the freshness row;
+other result keys do not traverse relations.
+
+Child-plan admission reuses the explicit session ancestry check in the
+companion and rechecks the recorded target owner and revision in the Store
+transaction. It checks incoming and outgoing live child edges to reject a
+second nesting level regardless of insertion order. Archiving does not
+discard the link; deletion retires it without retaining child contents.
+Removing or converting the parent task clears its edge, including on older
+structural writers. These use the same relation triggers and schema.
+
+Detail child facts and opt-in list summaries read only directly referenced
+current snapshots. Each uses a separate bounded read budget (32 snapshots,
+8 MiB; at most 128 detail edges or 32 distinct compact references per parent);
+list pages share the snapshot budget across their rows. In board search,
+the selected task's child facts travel on the same `planRelations` overlay
+in `/v1/search-state`, with no separate freshness request. No additional
+history scan, host request, parent mutation or inbox scan is needed.
+The guest joins any positive child attention hint to the existing
+device-filtered inbox at the same source, plan and revision pins.
+No second inbox entry or count is authored.
+
+## Task discovery storage
+
+The first discovery write creates an independent table and cleanup triggers inside the report transaction. Removing either task or changing it to a group retires the link, including when an older writer revises the plan. Detail reads never create tables.
+
+## Task lifetime and report attribution
+
+Task history walks backwards from the current revision. A page returns at most 20 revisions. It uses an adjacent snapshot to prove the oldest transition, and shortens the page when the 8 MiB snapshot budget fills. If two adjacent snapshots only fit in separate requests, the guest follows one signed continuation for the already validated task position. Each request stays within its byte budget. A task’s absence or change in kind ends its lifetime. A missing, invalid or oversized earlier snapshot ends known coverage. Only a validated contribution naming the task supplies reporter attribution. A revision-qualified blocker annotation can supply the reason.
+
+The service signs each continuation for the store, binding, cleanup generation, source, plan, task and head revision. The next page starts at the adjacent revision. After a service restart, reopen from the latest page.
+
+## Closed-plan measurements
+
+Closed-plan Insights scans at most 128 consecutive snapshots and 8 MiB per plan. Each adjacent pair contributes its reported elapsed time for each continuously present task that was blocked at the start while the plan was active. Simultaneous waits count once per task. User cancellation is a lifecycle action and adds no reported elapsed time. Intervals must advance the clock. A missing snapshot, future timestamp or reversed clock ends coverage. The plan span requires coverage back to revision one. A single snapshot cannot establish blocked time.

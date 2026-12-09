@@ -10,6 +10,7 @@ import * as i18n from '../../ui/shared/i18n.ts';
 import * as live from '../../ui/shared/live.ts';
 import * as scope from '../../ui/shared/scope.ts';
 import * as planStatus from '../../ui/shared/plan-status.ts';
+import { childPlanProgressModules } from './child-plan-progress-modules.ts';
 import { StatusSelection } from '../../ui/status/selection.ts';
 import { projectStatus } from '../../ui/status/projection.ts';
 import type { ViewSpec, ViewContext } from '../../ui/shared/app.ts';
@@ -40,7 +41,7 @@ function fixture() {
     const exports: Record<string, any> = {};
     runInNewContext(ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-    }).outputText, { exports, require, document });
+    }).outputText, { exports, require: (name: string) => childPlanProgressModules[name] ?? require(name), document });
     return exports;
   };
   const primitives = load('../../ui/shared/primitives.ts', () => ({}));
@@ -85,7 +86,7 @@ function fixture() {
     spec.paint(root as unknown as HTMLElement, {
       ui, ctx: {}, identity: 'fixture-store', session: { id: 'M' }, directory: plan.directory,
       read: { plans: [plan], captureEnabled: true, binding: { verified: false } },
-      detail: () => null, detailPlan: () => null, failure: null,
+      detail: () => null, detailPlan: () => null, returnSummary: () => null, failure: null,
       env: { locale: 'en', now: Date.parse(plan.reportedAt), live: live.EMPTY_LIVE, view: { fresh: true, captureEnabled: true } },
     } as unknown as ViewContext<Ui>);
     return root;

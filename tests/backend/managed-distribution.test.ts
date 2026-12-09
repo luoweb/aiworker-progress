@@ -15,11 +15,12 @@ function fixture() {
 test('declared managed plugin directory resolves its shipped ESM entry without consumer dependencies',()=>{
   const f=fixture();try{assert.equal(verifyCompanionEntry(f.root),`${f.root}/build/companion`);}finally{f.clean();}
 });
-test('missing entry, mismatched release, wrong contribution and aliased folder refuse distribution',()=>{
-  for(const mode of ['missing','version','entry','contribution','alias']) {
+test('missing entry, mismatched release or floor, wrong contribution and aliased folder refuse distribution',()=>{
+  for(const mode of ['missing','version','floor','entry','contribution','alias']) {
     const f=fixture();try{
       if(mode==='missing')rmSync(`${f.root}/build/companion/index.js`);
       if(mode==='version'){f.plugin.version='2.0.0';f.save();}
+      if(mode==='floor'){f.manifest.aiworker.engines.aiworker='>=2.7.1';f.save();}
       if(mode==='entry'){f.plugin.exports['.']='./missing.js';f.save();}
       if(mode==='contribution'){f.manifest.aiworker.contributes.opencodePlugin='../foreign';f.save();}
       if(mode==='alias'){renameSync(`${f.root}/build/companion`,`${f.root}/elsewhere`);symlinkSync(`${f.root}/elsewhere`,`${f.root}/build/companion`);}
